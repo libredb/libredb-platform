@@ -2,8 +2,8 @@
 
 This page explains, with diagrams, how LibreDB Platform governs LibreDB Studio in an on-prem install.
 It is a reading aid.
-The contract itself is [Studio's `docs/GOVERNANCE.md`](https://github.com/libredb/libredb-studio/blob/1.1.0/docs/GOVERNANCE.md).
-Every diagram and table follows the code of Platform in this repository and of [Studio 1.1.0](https://github.com/libredb/libredb-studio/releases/tag/1.1.0).
+The contract itself is [Studio's `docs/GOVERNANCE.md`](https://github.com/libredb/libredb-studio/blob/2.2.0/docs/GOVERNANCE.md).
+Every diagram and table follows the code of Platform in this repository and of [Studio 2.2.0](https://github.com/libredb/libredb-studio/releases/tag/2.2.0).
 Terms such as snapshot, envelope, seal canary, governance mode and `seed:<id>` are defined in the [glossary](#14-glossary) at the end.
 
 Five ideas carry the whole design:
@@ -135,7 +135,7 @@ What the table leaves out, person by person:
   Platform's connection form has no MCP field: the create and update actions accept an optional `mcpEnabled` input that defaults to false, and Platform stores and publishes it as `mcp_enabled` in `bridge.connections_v1`, where it has no effect while Studio keeps MCP off in governance mode.
 - Studio user.
   A read grant does not block a write by itself: Studio runs the user's statements with the read credential, so a read grant only reads when that credential is a read-only database account, and Platform only asks the admin to confirm that it is.
-  When access is taken away, Studio refuses a session that Platform ended, and when a grant goes it closes the user's database sessions on that connection and rolls back their open transaction.
+  When access is taken away, Studio refuses a session that Platform ended, and when a grant goes it closes the user's database sessions on that connection, so the database discards what an open transaction had not committed.
 - Identity administrator.
   With a managed Keycloak, `libredb-user-manager` reaches the console through the SSH tunnel that `libredb-installer keycloak console` prints, and sets a new password and a TOTP device at the first login.
   A role given to `libredb-user-manager` converges back on the next `apply`.
@@ -273,6 +273,7 @@ A valid value wins over its environment counterpart.
 An invalid value is ignored and reported in the heartbeat and on Studio's admin status as a `SETTING_INVALID` skip, and the environment value or the default applies.
 The last snapshot's values stay in force while a later load fails.
 `query.timeoutMs` applies from the next request after the snapshot that carries it, and `provider.poolMaxPerUser` applies to database sessions opened after the change.
+A person can also hold up to 2 metadata sessions per connection besides that pool, for the object tree, monitoring and health reads, so a database login needs a connection limit of `provider.poolMaxPerUser` plus 2 for each person granted the connection.
 Security posture, such as sign-in, keys and session lifetime, is never a runtime setting and stays in the environment.
 
 ## 6. How a connection and a grant reach Studio
@@ -334,8 +335,10 @@ sequenceDiagram
 | 1 | Platform | the license is invalid or has expired, or more user seats are in use than it allows (see the [License section](deploy/platform-runtime.md#license) of the runtime guide), or the admin has not confirmed that the read credential can only read |
 | 9, 12 | Platform | the session cannot read the Keycloak directory |
 | 12 | Platform | write is asked but the connection has no write credential, Keycloak has no user with that id, the user is disabled, the end date is not in the future, or the grant would give a user who holds no user seat access to an active connection while the license is invalid or has expired or every user seat is in use |
-| 7, 8 | Studio | the row breaks a contract rule of `docs/GOVERNANCE.md`, for example a malformed or repeated id, an engine Studio does not serve, an engine that opens a local file, or one outside `GOVERNANCE_ALLOWED_ENGINES` (no engine when it is unset, so the installer and the chart set it to the governable engines of the pinned Studio's engine catalog, the engines Platform offers), a definition key outside its engine's catalog entry or holding a credential, or a read envelope that does not open: the row is skipped with a code. A write envelope that does not open leaves read access only |
+| 7, 8 | Studio | the row breaks a contract rule of `docs/GOVERNANCE.md`, for example a malformed or repeated id, an engine no provider package of this Studio serves, an engine that opens a local file, or one outside `GOVERNANCE_ALLOWED_ENGINES` (no engine when it is unset, so the installer and the chart set it to the governable engines of the pinned Studio's engine catalog, the engines Platform offers), a definition key outside its engine's catalog entry or holding a credential, a host that is no host name and no IP address, such as `db.123`, or a read envelope that does not open: the row is skipped with a code. A write envelope that does not open leaves read access only |
 | list | Studio | the snapshot cannot be served: `503 GOVERNANCE_UNAVAILABLE`, never an empty list |
+
+Studio never uses a Google identity of its own for a governed connection: in governance mode it refuses to start when `BIGQUERY_SERVER_CREDENTIALS` or `FIRESTORE_SERVER_CREDENTIALS` is `true`, so a BigQuery or Firestore connection needs its credential in Platform.
 
 ## 7. How a user signs in and runs a statement
 
@@ -459,9 +462,11 @@ flowchart TD
 | 403 CUSTOM_CONNECTIONS_DISABLED | The request carries its own connection details instead of an id. Custom connections are always off in governance mode. | None |
 | 400 CONFIG_ERROR | The `connectionId` is empty, not a string or not `seed:<id>`, or the body has neither a connection nor a `connectionId`. Answered at the same gate as the 403 above, after the session, rate-limit and admin checks. | None |
 | 503 GOVERNANCE_UNAVAILABLE | The snapshot is not `ok` or `degraded`: still loading, older than `GOVERNANCE_MAX_STALENESS_MS`, misconfigured or incompatible (see [section 10](#10-how-fresh-studios-snapshot-is)). Never an empty list in its place. | One `refused` event, from the editor query and multi-query routes only, and only for a well-formed `seed:` id (1 to 64 lowercase letters, digits or hyphens) |
-| 404 CONNECTION_NOT_FOUND | No unexpired grant for this Keycloak user id: the grant is missing, expired by Studio's clock or held by another `sub`, or Studio left the connection out of its snapshot (such as an engine it does not admit, a definition it refuses, or a read credential it cannot open), so a grant Platform shows can still answer 404. Deliberately the same answer as a connection that does not exist, so it reveals nothing. A write credential Studio cannot open only lowers a write grant to read. | One `refused` event, from the editor query and multi-query routes only, and only for a well-formed `seed:` id (1 to 64 lowercase letters, digits or hyphens). A `seed:` id outside that format still answers 404 and records nothing. |
-| 503 AUDIT_UNAVAILABLE | Setting `queryLog.onSinkFailure` is `refuse` (default `continue`, which runs the statement anyway) and the query event queue is backing off after a failed insert or is at least 90% of its 10000 events full. Nothing runs. | One `refused` event, except on the transaction route, which records none |
-| 409 TRANSACTION_CREDENTIAL_CHANGED | Transaction route only: the open transaction began under a grant level or credential that has changed since. Studio rolls it back. | The transaction's `rolled-back` event |
+| 404 CONNECTION_NOT_FOUND | No unexpired grant for this Keycloak user id: the grant is missing, expired by Studio's clock or held by another `sub`, or Studio left the connection out of its snapshot (such as an engine it does not admit, a definition or a host it refuses, or a read credential it cannot open), so a grant Platform shows can still answer 404. Deliberately the same answer as a connection that does not exist, so it reveals nothing. A write credential Studio cannot open only lowers a write grant to read. | One `refused` event, from the editor query and multi-query routes only, and only for a well-formed `seed:` id (1 to 64 lowercase letters, digits or hyphens). A `seed:` id outside that format still answers 404 and records nothing. |
+| 503 AUDIT_UNAVAILABLE | Setting `queryLog.onSinkFailure` is `refuse` (default `continue`, which runs the statement anyway) and the query event queue is backing off after a failed insert or is at least 90% of its 10000 events full, or this Studio is shutting down and has closed the queue. Nothing runs. | One `refused` event, except on the transaction route, which records none |
+| 409 TRANSACTION_CREDENTIAL_CHANGED | Transaction route only: the open transaction began under a grant level or credential that has changed since. Studio rolls it back; `rolledBack` is `false` in the answer when it could not confirm that. | The transaction's `rolled-back` event, or `unknown` when an earlier call with no known outcome may have ended the transaction first |
+| 409 TRANSACTION_CALL_RUNNING | Transaction route only: an earlier call of this person's transaction, which Studio stopped waiting for, is still running on the database. The new call never reaches it. | None |
+| 503 TRANSACTION_LOST | Transaction route only: the database session that held the transaction ended, so the transaction is gone. | The transaction's `rolled-back` event, with the statement and `status` `error` |
 | Run | The statement or read runs with the connection's shared credential of the grant's level, never a database login of the user; the user appears only as the query event's principal. It runs on a pool of this user's own, keyed by `sub`, so no session state passes between users. A write grant carries the write credential only where this Studio instance opened it when the snapshot loaded. | One per statement (editor, multi-query, transaction), per object edit, maintenance action or profile run, and per key-scan page. Under the default `continue`, when the query event queue is full (10000 events), the new event is dropped while the statement still runs. |
 
 A request that Studio rejects as malformed, such as one with no statement, a bad option or console text over the size limit, gets 400 or 413 after the grant gate and before the query event queue gate, and records nothing, because nothing ran.
@@ -488,7 +493,7 @@ sequenceDiagram
     PG->>S: trigger fires NOTIFY libredb_bridge
     S->>PG: read the bridge views again
     PG-->>S: grants, without that row
-    Note over S,U: Studio swaps in the new snapshot, then in the background<br/>rolls back the open transaction (up to 5 s)<br/>and closes the database session (up to 10 s)
+    Note over S,U: Studio swaps in the new snapshot, then in the background<br/>closes the person's database sessions at once,<br/>waiting at most 10 s for them
     U->>S: next request on that connection
     S-->>U: 404 CONNECTION_NOT_FOUND
     Note over S,U: 404, not 403: the connection is hidden,<br/>as if it did not exist. The sign-in stays valid.
@@ -511,7 +516,7 @@ sequenceDiagram
     Note over S,U: revoked_before is a cutoff: a session signed<br/>at or before it is refused, a later one passes
     U->>S: next request, with a session signed at or before the cutoff
     S-->>U: 401 and the cookie cleared
-    Note over S,U: Signed out, not locked out: Keycloak decides<br/>whether they can sign in again. Unlike A, nothing<br/>is rolled back: an open transaction lasts until<br/>its own timeout or the 30 min idle close.
+    Note over S,U: Signed out, not locked out: Keycloak decides<br/>whether they can sign in again. Unlike A, no<br/>database session is closed: an open transaction lasts until<br/>its own timeout or the 30 min idle close.
   end
 ```
 
@@ -524,6 +529,8 @@ sequenceDiagram
 | Admin ends the sessions | B | 401, cookie cleared | Yes, by signing in again, unless Keycloak also blocks them ([known limitation 1](#13-known-limitations)) |
 | Disabled or deleted in Keycloak | B, through directory sync | 401, cookie cleared | No, while the user stays disabled ([known limitation 4](#13-known-limitations)) |
 | `libredb:admin` or `libredb:user` removed in Keycloak | B, through directory sync | 401, cookie cleared | Only with a role they still hold ([known limitation 3](#13-known-limitations)) |
+
+A Studio that is shutting down applies no further change until it exits, a revocation included: it answers by the snapshot it held when its shutdown began.
 
 ## 10. How fresh Studio's snapshot is
 
@@ -698,7 +705,7 @@ The diagrams use these terms without stopping to explain them.
 | Grant and grant level | A grant gives one subject access to one connection at level `read` or `write`, and Studio uses the write credential only when the effective level is `write` and the connection has a write credential, otherwise the read one. |
 | `seed:<id>` | The id under which Studio's routes resolve a governed connection, `seed:` followed by the connection id from `bridge.connections_v1`, so it reuses the path Studio already has for operator-defined connections. |
 | Data route | A Studio API route that touches a customer database, such as the editor query, multi-query, transaction, schema, monitoring, maintenance, object edit, data profile and key scan routes. |
-| Provider | Studio's database driver object for one connection, created per person and named by their subject, with its own pool of at most `provider.poolMaxPerUser` database sessions (3 by default). |
+| Provider | The object through which Studio reaches one connection's database, served by the engine's provider package, created per person and named by their subject, with its own pool of at most `provider.poolMaxPerUser` database sessions (3 by default) and up to 2 more for metadata. |
 | Query event | One audit row that Studio inserts into `bridge.query_events_v1` for each executed unit, with who ran it, on which connection, the outcome and the statement captured as the `queryLog.statementCapture` setting says, plus a row with status `refused` when the admission gate turns a unit away with 503 `AUDIT_UNAVAILABLE` on the editor, multi-statement, object edit, maintenance, data profile and key scan routes, but not the interactive transaction route, or when the editor or multi-statement route cannot open the `seed:` connection it was asked for. |
 | Query event queue | Studio's in-memory buffer of up to 10000 query events, inserted in batches of up to 500 rows every second, or at once when 500 are waiting, which backs off after a failed insert. |
 | Executed unit | One thing Studio actually ran against a connection, such as an editor statement, one unit of a multi-statement run, a statement in an interactive transaction, an applied object edit, a maintenance action, a data profile run or one page of a key scan. |

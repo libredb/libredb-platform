@@ -280,7 +280,8 @@ After the grace period no new users, connections or admins can be added, while e
 
 A later release comes as a new installer binary, whose release manifest pins the images of that release.
 The [upgrade runbook](../../installer/docs/runbooks/upgrade.md) backs up the installation, verifies the new binary, and plans and applies the upgrade.
-Downgrade and rollback are not supported.
+Downgrade and rollback are not supported: the only way back is the backup set taken before the upgrade, restored with the release that took it.
+From 1.3.1 to 1.4.0, read [Upgrade from 1.3.1 to 1.4.0](upgrade-1.4.md) first.
 
 ## Get help
 

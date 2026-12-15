@@ -4,6 +4,9 @@ A later LibreDB release comes as a new installer binary, whose release manifest 
 The upgrade runs that binary's `apply` against the installation: it pulls the new images, runs Platform's migration job, recreates every service whose image or settings changed, and replaces the installed copy `/opt/libredb/bin/libredb-installer`.
 Downgrade and rollback are not supported: no command returns an installation to an earlier release, and the installer of an earlier release must never run against an installation that a later one applied.
 A failed upgrade is fixed forward with the new installer.
+The only way back is the backup set of step 1, restored with the release that took it.
+
+**From 1.3.1 to 1.4.0**, read [Upgrade from 1.3.1 to 1.4.0](../../../docs/deploy/upgrade-1.4.md) first: it finds the connections that Studio 2.x would skip, which you correct before the upgrade.
 
 Run every command as root on the install host.
 `LIBREDB_CONFIG` names the configuration file you apply, for example `/etc/libredb/libredb.yaml`; `/opt/libredb/libredb.yaml` holds the configuration of the last `apply` if you no longer have yours.

@@ -8,8 +8,13 @@ import { USER_MANAGER_ROLES } from "../../../src/keycloak/desired";
 const CHECKLIST = readFileSync(join(import.meta.dir, "../../../docs/ACCEPTANCE.md"), "utf8");
 const LINES = CHECKLIST.split("\n");
 const REPOSITORY = join(import.meta.dir, "../../../..");
-/** The Docker install guide and the upgrade runbook, whose commands an operator copies as they stand. */
-const GUIDES = ["docs/deploy/install-docker.md", "installer/docs/runbooks/upgrade.md"];
+/** The guides and runbooks of an install, an upgrade and a re-seal, whose commands an operator copies as they stand. */
+const GUIDES = [
+  "docs/deploy/install-docker.md",
+  "docs/deploy/upgrade-1.4.md",
+  "installer/docs/runbooks/upgrade.md",
+  "installer/docs/runbooks/studio-stored-credentials.md",
+];
 // An option no command accepts: every command stops at its usage when it reaches it, except version, which ignores its
 // arguments, so no probe touches the host.
 const UNKNOWN_OPTION = "--acceptance-unknown-option";

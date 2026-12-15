@@ -14,6 +14,14 @@ describe('least-privilege guidance', () => {
     }
   })
 
+  it('sizes the connection limit for the metadata sessions Studio opens besides the pool', () => {
+    const limited = Object.values(LEAST_PRIVILEGE_GUIDANCE).filter((guidance) => guidance?.statements.includes('<limit>'))
+    expect(limited.length).toBeGreaterThan(0)
+    for (const guidance of limited) {
+      expect(guidance?.notes.join('\n')).toContain('provider.poolMaxPerUser plus 2 (5 by default) times the number of users')
+    }
+  })
+
   it('an engine without guidance has none in its spec', () => {
     const without = ENGINE_IDS.filter((engine) => !(engine in LEAST_PRIVILEGE_GUIDANCE))
     expect(without.length).toBe(ENGINE_IDS.length - 6)
