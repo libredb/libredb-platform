@@ -245,9 +245,9 @@ export const STUDIO_ENV: Readonly<Record<StudioEnvKey, EnvDescriptor>> = {
   GOVERNANCE_ALLOWED_ENGINES: {
     required: "optional",
     secret: false,
-    producer: "default",
-    value: null,
-    when: null,
+    producer: "installer",
+    value: "postgres,mysql,mssql,oracle,mongodb,redis",
+    when: "always",
   },
   GOVERNANCE_INSTANCE_ID: {
     required: "governance",
@@ -314,6 +314,7 @@ export const STUDIO_FORBIDDEN = [
   "SQLITE_EMBEDDED_SAMPLE",
   "SEED_CONFIG_PATH",
   "SEED_DISCOVERY_PATH",
+  "SEED_KUBERNETES_DISCOVERY_PATH",
   "OIDC_ROLE_PREFIX",
   "ADMIN_PASSWORD",
   "USER_PASSWORD",
@@ -322,6 +323,8 @@ export const STUDIO_FORBIDDEN = [
   "FIRESTORE_SERVER_CREDENTIALS",
   "LIBREDB_MCP_ENABLED",
   "LIBREDB_AGENT_ENABLED",
+  "KUBERNETES_ACCESS_REVIEW",
+  "LIBREDB_PROVIDER_INSTALL",
 ] as const;
 
 export type StudioForbiddenKey = (typeof STUDIO_FORBIDDEN)[number];

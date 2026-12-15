@@ -233,6 +233,8 @@ studio:
   governance:
     enabled: true
     postgresSchema: bridge
+    # -- The engines Platform offers, as the installer writes them: Studio admits no engine while this is empty.
+    allowedEngines: postgres,mysql,mssql,oracle,mongodb,redis
   secrets:
     # -- Written by the bootstrap job; keep this name.
     existingSecret: libredb-studio-env

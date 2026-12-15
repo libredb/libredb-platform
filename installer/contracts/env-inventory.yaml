@@ -183,12 +183,15 @@ variables:
     secret: false
     producer: default
     value: "120000"
+  # Studio 2.x admits no engine while it is unset, so every governed row would be skipped as ENGINE_NOT_ALLOWED:
+  # the engines Platform offers, ENGINE_IDS of src/features/connections/lib/engines.ts, which engines.test.ts holds
+  # equal to this value.
   - name: GOVERNANCE_ALLOWED_ENGINES
     apps: [studio]
     required: optional
     secret: false
-    producer: default
-    value: null
+    producer: installer
+    value: postgres,mysql,mssql,oracle,mongodb,redis
   - name: GOVERNANCE_INSTANCE_ID
     apps: [studio]
     required: governance
@@ -409,13 +412,16 @@ variables:
 
 # Must be unset or false in Studio governance mode, because Studio's boot checks refuse them (Studio's GOVERNANCE.md,
 # Boot checks). LIBREDB_MCP_ENABLED and LIBREDB_AGENT_ENABLED stay here until Studio runs MCP and the agent under
-# governance. Studio 1.1.0 refuses OIDC_ROLE_PREFIX as well, which it reads only for seed connections.
+# governance. Studio refuses OIDC_ROLE_PREFIX as well, which it reads only for seed connections. Studio 2.1.0 adds
+# SEED_KUBERNETES_DISCOVERY_PATH to those checks, and refuses KUBERNETES_ACCESS_REVIEW (the Kubernetes access review)
+# and LIBREDB_PROVIDER_INSTALL (the admin screen's provider install) beside GOVERNANCE_SOURCE.
 studioForbidden:
   - ALLOW_CUSTOM_CONNECTIONS
   - LIBREDB_EMBEDDED_SAMPLE
   - SQLITE_EMBEDDED_SAMPLE
   - SEED_CONFIG_PATH
   - SEED_DISCOVERY_PATH
+  - SEED_KUBERNETES_DISCOVERY_PATH
   - OIDC_ROLE_PREFIX
   - ADMIN_PASSWORD
   - USER_PASSWORD
@@ -424,3 +430,5 @@ studioForbidden:
   - FIRESTORE_SERVER_CREDENTIALS
   - LIBREDB_MCP_ENABLED
   - LIBREDB_AGENT_ENABLED
+  - KUBERNETES_ACCESS_REVIEW
+  - LIBREDB_PROVIDER_INSTALL
