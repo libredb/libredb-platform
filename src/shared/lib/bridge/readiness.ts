@@ -15,7 +15,9 @@ const MIGRATIONS_DIR = path.join(process.cwd(), 'prisma', 'migrations')
 
 /** The migrations this build ships: every folder under prisma/migrations, in the order Prisma applies them. */
 export function localMigrations(directory: string = MIGRATIONS_DIR): string[] {
-  return readdirSync(directory, { withFileTypes: true })
+  // The image copies prisma/migrations itself (Dockerfile). Without turbopackIgnore, the output tracing of `next build`
+  // would copy the whole project into the standalone output.
+  return readdirSync(/* turbopackIgnore: true */ directory, { withFileTypes: true })
     .filter(entry => entry.isDirectory())
     .map(entry => entry.name)
     .sort()

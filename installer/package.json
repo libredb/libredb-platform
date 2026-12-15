@@ -27,6 +27,6 @@
     "@peculiar/x509": "2.1.0",
     "reflect-metadata": "0.2.2",
     "yaml": "2.9.1",
-    "zod": "4.3.6"
+    "zod": "4.6.7"
   }
 }

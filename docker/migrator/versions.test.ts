@@ -41,4 +41,18 @@ describe('docker/migrator', () => {
       expect(manifest.dependencies[name], `${name}: revisit every line of prisma-cli-prune.txt`).toBe(checked[0])
     }
   })
+
+  // @prisma/config 7.10.1, the newest release of Prisma 7, pins effect 3.20.0 exactly, so no update of Prisma brings the
+  // patched 3.22.1 and both manifests override it. Remove both overrides once the pinned Prisma depends on it itself.
+  it('the root and the migrator override the effect that @prisma/config pins, while it pins an older one', () => {
+    const prismaConfig = readJson(path.join(ROOT, 'node_modules', '@prisma', 'config', 'package.json'))
+    expect(prismaConfig.dependencies.effect, 'revisit the effect override').toBe('3.20.0')
+
+    for (const directory of [ROOT, __dirname]) {
+      const manifest = readJson(path.join(directory, 'package.json'))
+      const lock = readJson(path.join(directory, 'package-lock.json'))
+      expect(manifest.overrides, directory).toEqual({ '@prisma/config': { effect: '3.22.1' } })
+      expect(lock.packages['node_modules/effect'].version, directory).toBe('3.22.1')
+    }
+  })
 })
