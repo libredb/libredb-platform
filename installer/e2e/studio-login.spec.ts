@@ -22,7 +22,10 @@ test("after the first admin signs in to Studio, to_regclass('studio.user_storage
 }) => {
   await signInToStudio(page, account());
   const signedInAt = Date.now() / 1000;
-  const cookie = (await page.context().cookies(STUDIO_URL)).find((candidate) => candidate.name === "auth-token");
+  // Since Studio 1.2.0 a Secure session cookie carries the __Host- prefix (Studio's src/lib/auth-cookies.ts), and
+  // Studio is served over HTTPS here.
+  const sessionCookie = new URL(STUDIO_URL).protocol === "https:" ? "__Host-auth-token" : "auth-token";
+  const cookie = (await page.context().cookies(STUDIO_URL)).find((candidate) => candidate.name === sessionCookie);
   expect(cookie).toBeDefined();
   const lifetime = (cookie?.expires ?? 0) - signedInAt;
   expect(lifetime).toBeGreaterThan(SESSION_TTL_SECONDS - 120);
