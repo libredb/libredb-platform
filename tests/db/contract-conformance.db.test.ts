@@ -8,6 +8,7 @@ import { createFreshDatabase } from './fresh-database'
 import { BRIDGE_CHANNEL, listenBridge, type BridgeListener } from './listen'
 import { expectSqlState } from './sqlstate'
 import { createDatabaseConnectionSchema } from '../../src/features/connections/lib/database-connection.schema'
+import { hostRuleAccepts } from '../../src/features/connections/lib/host-rule'
 import { ENGINE_CATALOG, type CatalogEntry, type ValueDomain } from '../../src/shared/lib/engine-catalog/catalog'
 import { canonicalDefinition } from '../../src/shared/lib/sealing/jcs'
 import { PLAINTEXT_KEYS, sealSecret } from '../../src/shared/lib/sealing/lsb1'
@@ -790,7 +791,10 @@ function definitionFaults(entry: CatalogEntry, definition: Record<string, unknow
     }
     const declared = entry.definition.find(({ path: other }) => other === keyPath)
     if (declared === undefined) return [`${keyPath}: not a definition key`]
-    return inDomain(declared.domain, value) ? [] : [`${keyPath}: outside its domain`]
+    if (!inDomain(declared.domain, value)) return [`${keyPath}: outside its domain`]
+    // A host is one its engine's open takes, in the form the key's host rule names.
+    const form = declared.rules?.host
+    return form === undefined || hostRuleAccepts(form, value as string) ? [] : [`${keyPath}: not a host its open takes`]
   })
 }
 
