@@ -141,7 +141,7 @@ for db in libredb keycloak; do
   kubectl -n libredb exec libredb-postgres-0 -- sh -c \
     'PGPASSWORD="$POSTGRES_PASSWORD" pg_dump -h 127.0.0.1 -U postgres -Fc -d "$1"' sh "$db" > "$BACKUP/$db.dump"
 done
-kubectl -n libredb exec deploy/libredb-platform -- tar -C /app/uploads -czf - . > "$BACKUP/uploads.tgz"
+kubectl -n libredb exec deploy/libredb-platform -- sh -c 'cd /app/uploads && ls -A | tar -czf - -T -' > "$BACKUP/uploads.tgz"
 echo "$BACKUP"
 )
 ```
@@ -189,7 +189,7 @@ To restore a set into a new namespace or a new cluster:
 5. Put back the support attachments:
 
    ```sh
-   kubectl -n libredb exec -i deploy/libredb-platform -- tar -C /app/uploads --no-overwrite-dir -xzf - < "$BACKUP/uploads.tgz"
+   kubectl -n libredb exec -i deploy/libredb-platform -- tar -C /app/uploads -xzf - < "$BACKUP/uploads.tgz"
    ```
 
 6. Review what the restore undid: every grant and revocation made after the backup point is gone, so a user whose access was withdrawn since then has it again; withdraw it again in Platform.

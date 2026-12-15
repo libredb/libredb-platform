@@ -84,12 +84,12 @@ Run every command as root on the install host.
    docker compose -p libredb -f /opt/libredb/compose.yaml stop studio
    ```
 
-2. Take a backup set as [restore.md](../../installer/docs/runbooks/restore.md#back-up) describes, and copy the installer of 1.3.1, your configuration and the license file into it.
+2. Take a backup set as [restore.md](../../installer/docs/runbooks/restore.md#back-up) describes, and copy the installer of 1.3.1, your configuration and the license file that it names into it.
    The set is the only way back to 1.3.1:
 
    ```sh
    cp /opt/libredb/bin/libredb-installer "$BACKUP/libredb-installer-1.3.1"
-   cp "$LIBREDB_CONFIG" "$BACKUP/"
+   cp "$LIBREDB_CONFIG" /etc/libredb/platform.license "$BACKUP/"
    ```
 
 3. Follow the [upgrade runbook](../../installer/docs/runbooks/upgrade.md) from its step 2; its `apply` starts Studio 2.2.0.

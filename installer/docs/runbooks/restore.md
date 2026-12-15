@@ -19,7 +19,7 @@ tar -C /opt/libredb -czf "$BACKUP/secrets.tgz" secrets
 for db in libredb keycloak; do
   docker exec libredb-postgres-1 sh -c 'PGPASSWORD="$POSTGRES_PASSWORD" pg_dump -U postgres -Fc -d "$1"' sh "$db" > "$BACKUP/$db.dump"
 done
-docker exec libredb-platform-1 tar -C /app/uploads -czf - . > "$BACKUP/uploads.tgz"
+docker exec libredb-platform-1 sh -c 'cd /app/uploads && ls -A | tar -czf - -T -' > "$BACKUP/uploads.tgz"
 echo "$BACKUP"
 )
 ```
@@ -63,7 +63,7 @@ The set holds every secret of the installation, so store it like the secrets the
 4. Put back the support attachments; a set taken before release 1.4.0 may have no `uploads.tgz`:
 
    ```sh
-   docker exec -i libredb-platform-1 tar -C /app/uploads --no-overwrite-dir -xzf - < "$BACKUP/uploads.tgz"
+   docker exec -i libredb-platform-1 tar -C /app/uploads -xzf - < "$BACKUP/uploads.tgz"
    ```
 
 5. Review what the restore undid: every grant and revocation made after the backup point is gone, so a user whose access was withdrawn since then has it again.

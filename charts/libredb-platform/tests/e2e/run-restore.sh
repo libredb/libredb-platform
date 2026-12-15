@@ -64,7 +64,7 @@ for db in "${databases[@]}"; do
   kubectl -n "$namespace" exec libredb-postgres-0 -- sh -c \
     'PGPASSWORD="$POSTGRES_PASSWORD" pg_dump -h 127.0.0.1 -U postgres -Fc -d "$1"' sh "$db" > "$backup/$db.dump"
 done
-kubectl -n "$namespace" exec deploy/libredb-platform -- tar -C /app/uploads -czf - . > "$backup/uploads.tgz"
+kubectl -n "$namespace" exec deploy/libredb-platform -- sh -c 'cd /app/uploads && ls -A | tar -czf - -T -' > "$backup/uploads.tgz"
 seal=$(secret_hash libredb-secrets 'seal-keys\.json')
 ca=$(secret_hash libredb-tls 'ca\.crt')
 ls -l "$backup" | tail -n +2
@@ -95,7 +95,7 @@ for db in "${databases[@]}"; do
     < "$backup/$db.dump"
 done
 install_chart >/dev/null
-kubectl -n "$namespace" exec -i deploy/libredb-platform -- tar -C /app/uploads --no-overwrite-dir -xzf - < "$backup/uploads.tgz"
+kubectl -n "$namespace" exec -i deploy/libredb-platform -- tar -C /app/uploads -xzf - < "$backup/uploads.tgz"
 
 step "the restored installation"
 [ "$(secret_hash libredb-secrets 'seal-keys\.json')" = "$seal" ] || fail "the restore changed the seal keys"
