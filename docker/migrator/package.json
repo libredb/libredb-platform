@@ -10,5 +10,10 @@
     "bcryptjs": "3.0.3",
     "pg": "8.20.0",
     "prisma": "7.10.1"
+  },
+  "overrides": {
+    "@prisma/config": {
+      "effect": "3.22.1"
+    }
   }
 }
