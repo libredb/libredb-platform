@@ -1,7 +1,8 @@
 // The restore commands of the Docker runbook and of the Kubernetes guide, run as they stand against a managed
 // PostgreSQL of the pinned image, whose database a later release has changed since the backup: Studio 2.x added tables
 // to its schema, which the archive of the backup does not name. docker and kubectl are shims that reach the test's
-// server. It publishes no port. LIBREDB_IT_PREFIX names the container (default libredb-it-restore).
+// server, as its superuser for PostgreSQL and as an unprivileged user for Platform, whose attachments the same guides
+// archive. It publishes no port. LIBREDB_IT_PREFIX names the container (default libredb-it-restore).
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, truncateSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -33,12 +34,12 @@ function sql(database: string, script: string): string {
   return result.stdout.trim();
 }
 
-/** The fenced sh block of a guide that runs pg_restore, without its list indentation. */
-function restoreBlock(path: string): string {
-  const text = readFileSync(join(REPOSITORY, path), "utf8");
-  const blocks = [...text.matchAll(/^( *)```sh\n([\s\S]*?)^ *```$/gm)].map(([, indent = "", body = ""]) => body.replaceAll(new RegExp(`^${indent}`, "gm"), ""));
-  const found = blocks.filter((block) => block.includes("pg_restore"));
-  if (found.length !== 1) throw new Error(`${path} has ${found.length} blocks with pg_restore`);
+/** The one fenced sh block of a guide that holds the text, without its list indentation. */
+function block(path: string, text: string): string {
+  const guide = readFileSync(join(REPOSITORY, path), "utf8");
+  const blocks = [...guide.matchAll(/^( *)```sh\n([\s\S]*?)^ *```$/gm)].map(([, indent = "", body = ""]) => body.replaceAll(new RegExp(`^${indent}`, "gm"), ""));
+  const found = blocks.filter((body) => body.includes(text));
+  if (found.length !== 1) throw new Error(`${path} has ${found.length} blocks with ${text}`);
   return found[0] as string;
 }
 
@@ -51,10 +52,11 @@ beforeAll(async () => {
     writeFileSync(join(shims, name), ["#!/bin/sh", ...lines, ""].join("\n"));
     chmodSync(join(shims, name), 0o755);
   };
+  const asPlatform = 'case "$1" in *libredb-platform*) flags="$flags --user postgres" ;; esac';
   // docker exec [-i] libredb-postgres-1 ..., on the test's server.
-  shim("docker", ['[ "$1" = exec ] || exit 0', "shift; flags=", '[ "$1" = -i ] && { flags=-i; shift; }', `shift; exec ${docker} exec $flags ${SERVER} "$@"`]);
+  shim("docker", ['[ "$1" = exec ] || exit 0', "shift; flags=", '[ "$1" = -i ] && { flags=-i; shift; }', asPlatform, `shift; exec ${docker} exec $flags ${SERVER} "$@"`]);
   // kubectl -n libredb exec [-i] libredb-postgres-0 -- ...; scale and wait have nothing to do here.
-  shim("kubectl", ['[ "$3" = exec ] || exit 0', "shift 3; flags=", '[ "$1" = -i ] && { flags=-i; shift; }', `shift 2; exec ${docker} exec $flags ${SERVER} "$@"`]);
+  shim("kubectl", ['[ "$3" = exec ] || exit 0', "shift 3; flags=", '[ "$1" = -i ] && { flags=-i; shift; }', asPlatform, `shift 2; exec ${docker} exec $flags ${SERVER} "$@"`]);
   shim("tar", ["exit 0"]);
   run([docker, "rm", "--force", "--volumes", SERVER]);
   const started = run([docker, "run", "--detach", "--name", SERVER, "--memory", "1g", "--env", "POSTGRES_PASSWORD", "--tmpfs", "/var/lib/postgresql", IMAGE], {
@@ -94,7 +96,24 @@ describe.each(["installer/docs/runbooks/restore.md", "docs/deploy/install-kubern
     }
   }
 
-  const restore = () => run(["bash", "-c", `set -eu\n${restoreBlock(guide)}`], { env: { PATH: `${shims}:${process.env.PATH}`, BACKUP: backup } });
+  const restore = () => run(["bash", "-c", `set -eu\n${block(guide, "pg_restore")}`], { env: { PATH: `${shims}:${process.env.PATH}`, BACKUP: backup } });
+
+  // A volume of its own belongs to root, and an ext4 one holds root's lost+found, which Platform's user cannot read.
+  test.each([["an attachment", "support/t1/log.txt"], ["no attachment", undefined]])("archives and puts back a volume with %s", (_, file) => {
+    const inVolume = (script: string, user = "postgres") => {
+      const result = run([docker, "exec", "--user", user, SERVER, "sh", "-euc", script]);
+      if (result.code !== 0) throw new Error(result.stderr);
+      return result.stdout;
+    };
+    inVolume("rm -rf /app && mkdir -p /app/uploads/lost+found && chmod 0700 /app/uploads/lost+found && chmod 1777 /app/uploads", "root");
+    if (file !== undefined) inVolume(`mkdir -p "$(dirname /app/uploads/${file})" && echo attachment > /app/uploads/${file}`);
+    const env = { PATH: `${shims}:${process.env.PATH}`, BACKUP: backup };
+    const archive = block(guide, "pg_dump").split("\n").find((line) => line.includes("/app/uploads"));
+    expect(run(["bash", "-euc", archive ?? "exit 9"], { env })).toEqual({ code: 0, stdout: "", stderr: "" });
+    inVolume("rm -rf /app/uploads/support");
+    expect(run(["bash", "-euc", block(guide, "/app/uploads -xzf")], { env })).toEqual({ code: 0, stdout: "", stderr: "" });
+    expect(inVolume("cd /app/uploads && find . -type f", "root")).toBe(file === undefined ? "" : `./${file}\n`);
+  });
 
   test.each(["libredb", "keycloak"])("changes nothing when the dump of %s is cut off", (db) => {
     backUp();

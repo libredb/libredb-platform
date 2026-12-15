@@ -85,11 +85,13 @@ Run every command as root on the install host.
    ```
 
 2. Take a backup set as [restore.md](../../installer/docs/runbooks/restore.md#back-up) describes, and copy the installer of 1.3.1, your configuration and the license file that it names into it.
-   The set is the only way back to 1.3.1:
+   The set is the only way back to 1.3.1.
+   Set `BACKUP` to the directory that the backup printed:
 
    ```sh
-   cp /opt/libredb/bin/libredb-installer "$BACKUP/libredb-installer-1.3.1"
-   cp "$LIBREDB_CONFIG" /etc/libredb/platform.license "$BACKUP/"
+   BACKUP=/var/backups/libredb/20261216T120000Z
+   cp /opt/libredb/bin/libredb-installer "${BACKUP:?}/libredb-installer-1.3.1"
+   cp "${LIBREDB_CONFIG:?}" /etc/libredb/platform.license "${BACKUP:?}/"
    ```
 
 3. Follow the [upgrade runbook](../../installer/docs/runbooks/upgrade.md) from its step 2; its `apply` starts Studio 2.2.0.
@@ -157,7 +159,7 @@ Everything written since the backup is lost: connections, grants, revocations, q
 With Docker, restore the set as [Restore](../../installer/docs/runbooks/restore.md#restore) describes, with two differences:
 
 - Remove the `studio` section from the configuration when you added one, because 1.3.1 does not know it.
-- In its step 3, run `apply` with the installer of the set, `$BACKUP/libredb-installer-1.3.1`, instead of `/opt/libredb/bin/libredb-installer`.
+- In its step 3, run `apply` with the installer of the set, `"${BACKUP:?}/libredb-installer-1.3.1"`, instead of `/opt/libredb/bin/libredb-installer`.
 
 On Kubernetes, the chart of 1.3.1 refuses to run in a namespace that 1.4.0 upgraded:
 

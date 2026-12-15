@@ -22,6 +22,24 @@ const UNKNOWN_OPTION = "--acceptance-unknown-option";
 // command: a pipe, ; or &, or a redirection with its optional file descriptor, such as 2> or <.
 const SHELL_TOKEN = /(?<operator>\d*>|<(?![^<>\s]*>)|[|;&])|(?<word>(?:"[^"]*"|'[^']*'|<[^<>\s]*>|[^\s"'|;&<>])+)/g;
 
+/** Every document whose sh blocks use a variable the operator sets. */
+const OPERATOR_GUIDES = [...GUIDES, "docs/deploy/install-kubernetes.md", "installer/docs/runbooks/restore.md", "installer/docs/runbooks/break-glass.md"];
+/**
+ * The variables whose empty value goes unnoticed: a copy to /, a directory without a name, an SQL statement for no user,
+ * a check that runs nothing. An unset LIBREDB_CONFIG stops the installer itself.
+ */
+const GUARDED = /\$\{?(?:BACKUP|V|USER_ID|PSQL)\b(?!:\?)/;
+
+describe("the variables an operator sets", () => {
+  test.each(OPERATOR_GUIDES)("stop a block of %s that is pasted without them", (path) => {
+    const blocks = [...readFileSync(join(REPOSITORY, path), "utf8").matchAll(/^( *)```sh\n([\s\S]*?)^ *```$/gm)].map((match) => match[2] ?? "");
+    for (const block of blocks) {
+      // A block that computes the value itself, as the backup does with BACKUP="...", cannot miss it.
+      if (!/^ *(?:BACKUP="|V=)/m.test(block)) expect(block).not.toMatch(GUARDED);
+    }
+  });
+});
+
 /** The sign-off lines, `- [ ] Sign-off <id>: <statement> Name: ... Date: ...`, by id. */
 const SIGN_OFFS = new Map(
   LINES.flatMap((line) => {

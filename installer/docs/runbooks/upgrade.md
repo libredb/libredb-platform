@@ -25,8 +25,8 @@ The set recovers the data of the installation after a failure that `apply` canno
 Set `V` to the version of the new release, the `X.Y.Z` of its tag `installer-vX.Y.Z`, then download and check its binary as the [install guide](../../../docs/deploy/install-docker.md#download-and-verify-the-installer) does:
 
 ```sh
-B=https://github.com/libredb/libredb-platform/releases/download/installer-v$V
-mkdir -p ~/libredb-$V && cd ~/libredb-$V
+B=https://github.com/libredb/libredb-platform/releases/download/installer-v${V:?}
+mkdir -p ~/libredb-${V:?} && cd ~/libredb-${V:?}
 curl -fL -O "$B/libredb-installer-linux-x64" -O "$B/SHA256SUMS"
 sha256sum -c --ignore-missing SHA256SUMS
 chmod 0755 libredb-installer-linux-x64

@@ -3,10 +3,10 @@
 This release of the installer has no scheduled backups and no `restore` command, so a Docker install with a managed PostgreSQL is backed up and restored by hand with the commands below.
 A backup is one set: the secret store, a `pg_dump -Fc` of the databases `libredb` and `keycloak`, and the support attachments in the volume `libredb_platform-uploads`, taken together.
 The secret store must come from the same set as the databases, because it holds the role passwords, the client secrets and every seal key ever issued, retired ones included, and the databases hold envelopes sealed to those keys.
-With an external PostgreSQL, the site backs up its server, and this runbook covers the secret store and the attachments.
+With an external PostgreSQL, the site backs up its server, and this runbook covers the secret store and the attachments: leave out the loop over the databases in the backup, and in the restore everything of its step 2 but the `tar` line, while the DBA puts the databases back.
 
 Run every command as root on the install host.
-`LIBREDB_CONFIG` names the configuration file you apply, for example `/root/libredb.yaml`, and `BACKUP` names the directory of one backup set.
+`LIBREDB_CONFIG` names the configuration file you apply, for example `/root/libredb.yaml`, and `BACKUP` names the directory of one backup set, which the backup prints.
 
 ## Back up
 
@@ -19,7 +19,7 @@ tar -C /opt/libredb -czf "$BACKUP/secrets.tgz" secrets
 for db in libredb keycloak; do
   docker exec libredb-postgres-1 sh -c 'PGPASSWORD="$POSTGRES_PASSWORD" pg_dump -U postgres -Fc -d "$1"' sh "$db" > "$BACKUP/$db.dump"
 done
-docker exec libredb-platform-1 sh -c 'cd /app/uploads && ls -A | tar -czf - -T -' > "$BACKUP/uploads.tgz"
+docker exec libredb-platform-1 sh -c 'cd /app/uploads && ls -A -I lost+found > /tmp/uploads.list && tar -czf - -T /tmp/uploads.list' > "$BACKUP/uploads.tgz"
 echo "$BACKUP"
 )
 ```
@@ -28,6 +28,12 @@ Keep backup sets for the retention period of your site, and at least as long as 
 The set holds every secret of the installation, so store it like the secrets themselves.
 
 ## Restore
+
+Set `BACKUP` to the directory of the set, in the shell that runs the steps:
+
+```sh
+BACKUP=/var/backups/libredb/20261216T120000Z
+```
 
 1. Stop the apps and Keycloak, which leaves PostgreSQL and the edge running:
 
@@ -44,12 +50,12 @@ The set holds every secret of the installation, so store it like the secrets the
    (
    set -eu
    for db in libredb keycloak; do
-     docker exec -i libredb-postgres-1 pg_restore -f /dev/null < "$BACKUP/$db.dump"
+     docker exec -i libredb-postgres-1 pg_restore -f /dev/null < "${BACKUP:?}/$db.dump"
    done
-   tar -C /opt/libredb -xzf "$BACKUP/secrets.tgz"
+   tar -C /opt/libredb -xzf "${BACKUP:?}/secrets.tgz"
    docker exec libredb-postgres-1 sh -c 'PGPASSWORD="$POSTGRES_PASSWORD" psql -X -q -v ON_ERROR_STOP=1 -U postgres -d libredb -c "DROP SCHEMA IF EXISTS platform, bridge, studio CASCADE"'
    for db in libredb keycloak; do
-     docker exec -i libredb-postgres-1 sh -c 'PGPASSWORD="$POSTGRES_PASSWORD" pg_restore -U postgres --clean --if-exists --exit-on-error -d "$1"' sh "$db" < "$BACKUP/$db.dump"
+     docker exec -i libredb-postgres-1 sh -c 'PGPASSWORD="$POSTGRES_PASSWORD" pg_restore -U postgres --clean --if-exists --exit-on-error -d "$1"' sh "$db" < "${BACKUP:?}/$db.dump"
    done
    )
    ```
@@ -63,7 +69,7 @@ The set holds every secret of the installation, so store it like the secrets the
 4. Put back the support attachments; a set taken before release 1.4.0 may have no `uploads.tgz`:
 
    ```sh
-   docker exec -i libredb-platform-1 tar -C /app/uploads -xzf - < "$BACKUP/uploads.tgz"
+   docker exec -i libredb-platform-1 tar -C /app/uploads -xzf - < "${BACKUP:?}/uploads.tgz"
    ```
 
 5. Review what the restore undid: every grant and revocation made after the backup point is gone, so a user whose access was withdrawn since then has it again.

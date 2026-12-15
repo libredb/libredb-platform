@@ -127,21 +127,21 @@ The chart has no scheduled backups, so an installation with a managed PostgreSQL
 A backup is one set, taken together: the installation's Secrets `libredb-secrets` (the seal keys, which open every database credential Platform stores, the role passwords and the client secrets), `libredb-tls` (the internal CA) and `libredb-installer-state`, the Secrets you made in the namespace, such as the license, the Keycloak credentials, the certificates and the image pull secrets that your values name, a `pg_dump -Fc` of the databases `libredb` and `keycloak`, and the support attachments in the volume `libredb-platform-uploads`.
 The Secrets must come from the same set as the databases, because the databases hold envelopes sealed to those keys.
 Take the first set on day one; the set holds every secret of the installation, so store it like the secrets themselves.
-With an external PostgreSQL, the site backs up its server, and the set is the Secrets and the attachments: leave out the loop over the databases.
+With an external PostgreSQL, the site backs up its server, and the set is the Secrets and the attachments: leave out the loop over the databases in the backup, and in step 3 of the restore everything but the three lines that stop the components, while the DBA puts the databases back.
 
 ```sh
 (
 set -eu
-BACKUP="libredb-backup-$(date -u +%Y%m%dT%H%M%SZ)"
+BACKUP="$PWD/libredb-backup-$(date -u +%Y%m%dT%H%M%SZ)"
 mkdir -m 0700 "$BACKUP"
 kubectl -n libredb get secret libredb-secrets libredb-tls libredb-installer-state -o yaml > "$BACKUP/secrets.yaml"
 kubectl -n libredb get secret -l '!install.libredb.org/installation' \
-  --field-selector 'type!=helm.sh/release.v1,type!=kubernetes.io/service-account-token' -o yaml > "$BACKUP/site-secrets.yaml"
+  --field-selector 'type!=helm.sh/release.v1,type!=kubernetes.io/service-account-token' -o json > "$BACKUP/site-secrets.json"
 for db in libredb keycloak; do
   kubectl -n libredb exec libredb-postgres-0 -- sh -c \
     'PGPASSWORD="$POSTGRES_PASSWORD" pg_dump -h 127.0.0.1 -U postgres -Fc -d "$1"' sh "$db" > "$BACKUP/$db.dump"
 done
-kubectl -n libredb exec deploy/libredb-platform -- sh -c 'cd /app/uploads && ls -A | tar -czf - -T -' > "$BACKUP/uploads.tgz"
+kubectl -n libredb exec deploy/libredb-platform -- sh -c 'cd /app/uploads && ls -A -I lost+found > /tmp/uploads.list && tar -czf - -T /tmp/uploads.list' > "$BACKUP/uploads.tgz"
 echo "$BACKUP"
 )
 ```
@@ -149,14 +149,26 @@ echo "$BACKUP"
 The bootstrap job's Secrets and ConfigMaps carry no Helm ownership, Platform's upload volume carries `helm.sh/resource-policy: keep`, and PostgreSQL's volume claim outlives its StatefulSet by Kubernetes' own rule, so `helm uninstall` leaves them, and a later install under the same release name in the same namespace reuses the seal keys, the CA, the database and the realm.
 Deleting the namespace deletes them for good, and then only a backup set brings the installation back.
 
-To restore a set into a new namespace or a new cluster:
+To restore a set into a new namespace or a new cluster, with `jq` on the workstation, set `BACKUP` to the directory that the backup printed:
+
+```sh
+BACKUP=/root/libredb-backup-20261216T120000Z
+```
 
 1. Create the namespace under the same name: `secrets.yaml` names it, and `kubectl create` refuses it in another one.
-   Put back the Secrets before the install, so the bootstrap job reuses them instead of generating new ones; a set taken before release 1.4.0 may have no `site-secrets.yaml`, and then you create your own Secrets again:
+   Put back the Secrets before the install, so the bootstrap job reuses them instead of generating new ones; a set taken before release 1.4.0 may have no `site-secrets.json`, and then you create only `secrets.yaml` and make your own Secrets again.
+   A Secret that a controller owns, such as one of a SealedSecret, an ExternalSecret or a cert-manager Certificate, is left out and named, because Kubernetes deletes a Secret whose owner is gone: put back its owner in the new namespace, whose controller makes the Secret again, before you go on:
 
    ```sh
+   (
+   set -eu
+   jq -r '.items[].metadata | select(.ownerReferences) | "put back \(.ownerReferences[0].kind) \(.ownerReferences[0].name) for Secret \(.name)"' \
+     "${BACKUP:?}/site-secrets.json"
+   jq 'del(.items[] | select(.metadata.ownerReferences)) | del(.items[].metadata["uid", "resourceVersion", "creationTimestamp", "managedFields"])' \
+     "${BACKUP:?}/site-secrets.json" > "${BACKUP:?}/site-secrets-to-create.json"
    kubectl create namespace libredb
-   kubectl -n libredb create -f "$BACKUP/secrets.yaml" -f "$BACKUP/site-secrets.yaml"
+   kubectl -n libredb create -f "${BACKUP:?}/secrets.yaml" -f "${BACKUP:?}/site-secrets-to-create.json"
+   )
    ```
 
 2. Install the chart with the same values and license as before; it provisions empty databases with the restored role passwords and starts every component.
@@ -169,7 +181,7 @@ To restore a set into a new namespace or a new cluster:
    (
    set -eu
    for db in libredb keycloak; do
-     kubectl -n libredb exec -i libredb-postgres-0 -- pg_restore -f /dev/null < "$BACKUP/$db.dump"
+     kubectl -n libredb exec -i libredb-postgres-0 -- pg_restore -f /dev/null < "${BACKUP:?}/$db.dump"
    done
    kubectl -n libredb scale deployment libredb-platform libredb-studio keycloak --replicas=0
    kubectl -n libredb wait --for=delete pod -l 'app.kubernetes.io/component in (platform,keycloak)' --timeout=180s
@@ -179,7 +191,7 @@ To restore a set into a new namespace or a new cluster:
    for db in libredb keycloak; do
      kubectl -n libredb exec -i libredb-postgres-0 -- sh -c \
        'PGPASSWORD="$POSTGRES_PASSWORD" pg_restore -h 127.0.0.1 -U postgres --clean --if-exists --exit-on-error -d "$1"' sh "$db" \
-       < "$BACKUP/$db.dump"
+       < "${BACKUP:?}/$db.dump"
    done
    )
    ```
@@ -189,7 +201,7 @@ To restore a set into a new namespace or a new cluster:
 5. Put back the support attachments:
 
    ```sh
-   kubectl -n libredb exec -i deploy/libredb-platform -- tar -C /app/uploads -xzf - < "$BACKUP/uploads.tgz"
+   kubectl -n libredb exec -i deploy/libredb-platform -- tar -C /app/uploads -xzf - < "${BACKUP:?}/uploads.tgz"
    ```
 
 6. Review what the restore undid: every grant and revocation made after the backup point is gone, so a user whose access was withdrawn since then has it again; withdraw it again in Platform.
@@ -299,7 +311,7 @@ Platform seals every database credential to Studio's public seal key and can nev
 1. Note the kid that seals today's credentials, the second dot-separated field of each envelope, and the kids every live Studio instance holds:
 
    ```sh
-   echo "SELECT instance_id, keyring_kids, canary FROM bridge.studio_instance WHERE last_seen_at > now() - interval '2 minutes'" | eval "$PSQL"
+   echo "SELECT instance_id, keyring_kids, canary FROM bridge.studio_instance WHERE last_seen_at > now() - interval '2 minutes'" | eval "${PSQL:?}"
    ```
 
 2. Set `platform.sealKeys.issueNew: true` and upgrade.
@@ -310,7 +322,7 @@ Platform seals every database credential to Studio's public seal key and can nev
 4. Enter again, in the edit form of each connection, which warns about a credential sealed to an earlier key, every credential the old kid still seals; this query lists them, and must come back empty:
 
    ```sh
-   echo "SELECT name, split_part(read_secret, '.', 2) AS read_kid, split_part(write_secret, '.', 2) AS write_kid FROM bridge.connections_v1" | eval "$PSQL"
+   echo "SELECT name, split_part(read_secret, '.', 2) AS read_kid, split_part(write_secret, '.', 2) AS write_kid FROM bridge.connections_v1" | eval "${PSQL:?}"
    ```
 
    Re-entering a credential closes the affected users' Studio provider sessions, so schedule it outside working hours.

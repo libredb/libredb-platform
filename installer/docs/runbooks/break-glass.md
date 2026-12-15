@@ -28,7 +28,7 @@ DELETE FROM platform.connection_grants WHERE subject = '<id>';
 ```
 
 ```sh
-/opt/libredb/bin/libredb-installer db-shell --as platform -c "DELETE FROM platform.connection_grants WHERE subject = '$USER_ID'"
+/opt/libredb/bin/libredb-installer db-shell --as platform -c "DELETE FROM platform.connection_grants WHERE subject = '${USER_ID:?}'"
 ```
 
 Studio stops serving the user's connections within about a second: the next request for one answers 404.
@@ -40,7 +40,7 @@ INSERT INTO platform.session_revocations (subject, reason) VALUES ('<id>', 'admi
 ```
 
 ```sh
-/opt/libredb/bin/libredb-installer db-shell --as platform -c "INSERT INTO platform.session_revocations (subject, reason) VALUES ('$USER_ID', 'admin')"
+/opt/libredb/bin/libredb-installer db-shell --as platform -c "INSERT INTO platform.session_revocations (subject, reason) VALUES ('${USER_ID:?}', 'admin')"
 ```
 
 The user's next Studio request answers 401.

@@ -59,12 +59,12 @@ step "the backup set of the guide"
 mkdir -m 0700 "$backup"
 kubectl -n "$namespace" get secret libredb-secrets libredb-tls libredb-installer-state -o yaml > "$backup/secrets.yaml"
 kubectl -n "$namespace" get secret -l '!install.libredb.org/installation' \
-  --field-selector 'type!=helm.sh/release.v1,type!=kubernetes.io/service-account-token' -o yaml > "$backup/site-secrets.yaml"
+  --field-selector 'type!=helm.sh/release.v1,type!=kubernetes.io/service-account-token' -o json > "$backup/site-secrets.json"
 for db in "${databases[@]}"; do
   kubectl -n "$namespace" exec libredb-postgres-0 -- sh -c \
     'PGPASSWORD="$POSTGRES_PASSWORD" pg_dump -h 127.0.0.1 -U postgres -Fc -d "$1"' sh "$db" > "$backup/$db.dump"
 done
-kubectl -n "$namespace" exec deploy/libredb-platform -- sh -c 'cd /app/uploads && ls -A | tar -czf - -T -' > "$backup/uploads.tgz"
+kubectl -n "$namespace" exec deploy/libredb-platform -- sh -c 'cd /app/uploads && ls -A -I lost+found > /tmp/uploads.list && tar -czf - -T /tmp/uploads.list' > "$backup/uploads.tgz"
 seal=$(secret_hash libredb-secrets 'seal-keys\.json')
 ca=$(secret_hash libredb-tls 'ca\.crt')
 ls -l "$backup" | tail -n +2
@@ -79,7 +79,9 @@ echo "namespace and volumes gone"
 
 step "restore: the Secrets, a new install, then each database while the apps are stopped"
 restricted_namespace "$namespace"
-kubectl -n "$namespace" create -f "$backup/secrets.yaml" -f "$backup/site-secrets.yaml" >/dev/null
+jq 'del(.items[] | select(.metadata.ownerReferences)) | del(.items[].metadata["uid", "resourceVersion", "creationTimestamp", "managedFields"])' \
+  "$backup/site-secrets.json" > "$backup/site-secrets-to-create.json"
+kubectl -n "$namespace" create -f "$backup/secrets.yaml" -f "$backup/site-secrets-to-create.json" >/dev/null
 install_chart >/dev/null
 for db in "${databases[@]}"; do
   kubectl -n "$namespace" exec -i libredb-postgres-0 -- pg_restore -f /dev/null < "$backup/$db.dump"
