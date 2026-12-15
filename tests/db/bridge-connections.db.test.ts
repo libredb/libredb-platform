@@ -3,6 +3,7 @@ import { readdirSync, readFileSync } from 'fs'
 import path from 'path'
 import type { Client } from 'pg'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
+import { ENGINE_CATALOG } from '../../src/shared/lib/engine-catalog/catalog'
 import { connectPlatform, connectStudio, connectSuperuser, connectUrl, FIXTURE_ROLES, urlFor } from './connect'
 import { listenBridge } from './listen'
 import { expectSqlState } from './sqlstate'
@@ -295,6 +296,19 @@ describe('platform.database_connections, its database rules and bridge.connectio
         },
       }),
     )
+  })
+
+  it("a definition holding a credential key of any engine of the vendored catalog is refused (23514)", async () => {
+    // The strict schemas of engines.ts already keep a credential out of a definition; this CHECK is the database's own
+    // refusal, so it lists every credential key of the catalog, and a vendored release with a new one needs a migration.
+    const keys = [...new Set(ENGINE_CATALOG.flatMap((entry) => entry.credentials.map(({ key }) => key)))]
+    expect(keys).toEqual(expect.arrayContaining(['sentinelPassword', 'sslClientKey', 'sslClientCert']))
+    for (const key of keys) {
+      await expectCheckViolation(
+        insertConnection(platform, connection({ definition: { host: 'orders.db.internal', [key]: 'secret' } })),
+        'database_connections_definition_no_secrets',
+      )
+    }
   })
 
   it('an id outside ^[a-z0-9-]{1,64}$ and an envelope without the lsb prefix are refused (23514)', async () => {
