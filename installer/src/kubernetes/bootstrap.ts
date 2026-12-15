@@ -41,7 +41,7 @@ import {
   type Workload,
 } from "./names";
 import { RefusedError } from "./refused";
-import { checkRunningStudio, STUDIO_INSTANCES_FILE } from "./studio-upgrade";
+import { checkRunningStudio, STUDIO_INSTANCES_FILE, waitForHeartbeat } from "./studio-upgrade";
 
 /** Secret data by key, as plain text; the adapter encodes and decodes base64. */
 export type ObjectData = Record<string, string>;
@@ -513,6 +513,23 @@ export function renderObjects(
   secrets.push({ name: K8S_NAMES.keycloakConfig, data: keycloakConfig });
 
   return { secrets, configMaps };
+}
+
+/**
+ * The studio-wait init container, between the two reads of the heartbeats: waits when the first read may have missed a
+ * Studio 1.x (waitForHeartbeat), and returns whether it waited.
+ */
+export function runStudioWait(
+  studioVersion: string,
+  io: Pick<BootstrapIO, "objects" | "readFile" | "log"> & { sleep: (ms: number) => Promise<void> },
+): Promise<boolean> {
+  return waitForHeartbeat({
+    report: io.readFile(STUDIO_INSTANCES_FILE),
+    recordedRelease: async () => (await io.objects.getSecret(K8S_NAMES.state))?.[RELEASE_KEY],
+    studioVersion,
+    log: io.log,
+    sleep: io.sleep,
+  });
 }
 
 /** Runs the bootstrap job. */

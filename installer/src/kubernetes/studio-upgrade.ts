@@ -2,20 +2,26 @@
 // old one, and a Studio 1.x that reads a credential 2.x stored drops it and deletes it with its next save. So the
 // chart's bootstrap hook, which runs before the release changes any Deployment, refuses an upgrade to Studio 2.x while
 // an instance of 1.x still reports, and names the command that stops it. It stops nothing itself.
-// It cannot see an instance that has not reported yet: a Studio whose first heartbeat fails, as a new pod's may before
-// the cluster's network policies admit it, reports 30 seconds later.
 // The chart's studio-instances init container reads the heartbeats of bridge.studio_instance as libredb_platform and
-// writes what it found to STUDIO_INSTANCES_FILE. Docker mode needs no such check: its one Studio container has a fixed
+// writes what it found to STUDIO_INSTANCES_FILE. One read misses a Studio whose first heartbeat failed, as a new pod's
+// may before the cluster's network policies admit it: it reports one interval later. So when an upgrade from a release
+// of Studio 1.x sees none, the studio-wait init container waits that long (waitForHeartbeat) and
+// studio-instances-again reads once more. What stays unseen is a Studio 1.x that starts after the second read, or whose
+// heartbeats keep failing although it reaches its store. Docker mode needs no such check: its one Studio container has a fixed
 // name, so Compose stops the old one before it starts the new one.
 import { z } from "zod";
 import { ExitCode } from "../cli/exit-codes";
 import { compareReleaseVersions } from "../release/compat";
 import { parseResult, parseResults, resultQuery } from "../sql/runner";
-import { WORKLOADS } from "./names";
+import { STUDIO_HEARTBEAT_INTERVAL_MS } from "../verify/studio";
+import { K8S_NAMES, WORKLOADS } from "./names";
 import { RefusedError } from "./refused";
 
 /** Where the studio-instances init container writes its report. */
 export const STUDIO_INSTANCES_FILE = "/tmp/studio-instances.out";
+
+/** The file studio-wait leaves after it waited, without which studio-instances-again keeps the first report. */
+export const STUDIO_WAITED_FILE = "/tmp/studio-waited";
 
 /** The report of a namespace whose bootstrap job never ran: there is no database login yet. */
 export const NO_INSTALLATION = "no-installation";
@@ -28,6 +34,12 @@ const LIVE_MINUTES = 2;
 
 /** The first release that runs Studio 2.x. */
 const FIRST_STUDIO_2_RELEASE = "1.4.0";
+
+/** What the wait adds to the interval, for a beat that a loaded node or database delays: half an interval. */
+const HEARTBEAT_MARGIN_MS = STUDIO_HEARTBEAT_INTERVAL_MS / 2;
+
+/** How long studio-wait waits: whatever beat failed before the first read, the next one has arrived by then. */
+export const SECOND_READ_WAIT_MS = STUDIO_HEARTBEAT_INTERVAL_MS + HEARTBEAT_MARGIN_MS;
 
 const STUDIO_INSTANCES = "studio-instances";
 
@@ -58,6 +70,69 @@ function majorOf(version: string): number | undefined {
   return match === null ? undefined : Number(match[1]);
 }
 
+/** Whether the release runs Studio 2.x, whose stored credentials a Studio 1.x on the same database deletes. */
+const runsStudio2 = (studioVersion: string) => (majorOf(studioVersion) ?? 0) >= 2;
+
+const ranStudio1 = (release: string) => compareReleaseVersions(release, FIRST_STUDIO_2_RELEASE) < 0;
+
+type StudioInstances = z.infer<typeof studioInstances>;
+
+/** What the init container reported: why it read no heartbeat, or the live instances. */
+function readReport(report: string | undefined): typeof NO_INSTALLATION | typeof UNREACHABLE | StudioInstances {
+  if (report === undefined) {
+    throw new Error(`the chart's ${STUDIO_INSTANCES} init container wrote no ${STUDIO_INSTANCES_FILE}`);
+  }
+  const text = report.trim();
+  if (text === NO_INSTALLATION || text === UNREACHABLE) return text;
+  return parseResult(studioInstances, parseResults(report).get(STUDIO_INSTANCES), "studio instances");
+}
+
+const studio1Of = (live: StudioInstances) => live.filter((instance) => (majorOf(instance.version) ?? 2) < 2);
+
+export interface HeartbeatWait {
+  /** The first report, the content of STUDIO_INSTANCES_FILE. */
+  report: string | undefined;
+  /** Reads the release the installation last ran, undefined when none is recorded. */
+  recordedRelease: () => Promise<string | undefined>;
+  studioVersion: string;
+  log: (line: string) => void;
+  sleep: (ms: number) => Promise<void>;
+}
+
+/**
+ * Waits until a Studio 1.x whose heartbeat failed before the first read has sent its next one, and returns whether it
+ * waited. It waits only when the first read was answered without a Studio 1.x and the installation may have run one: a
+ * recorded release before 1.4.0, or none, as an install that never finished leaves it. A failed read of the release
+ * fails the attempt, since a guess could let the loss through.
+ */
+export async function waitForHeartbeat({ report, recordedRelease, studioVersion, log, sleep }: HeartbeatWait): Promise<boolean> {
+  if (!runsStudio2(studioVersion)) return false;
+  const live = readReport(report);
+  if (typeof live === "string" || studio1Of(live).length > 0) return false;
+  let release: string | undefined;
+  try {
+    release = await recordedRelease();
+  } catch (cause) {
+    throw new Error(
+      `the installed release could not be read from Secret ${K8S_NAMES.state}, so it is unknown whether Studio 1.x may ` +
+        "still run; nothing was changed, and the job tries again",
+      { cause },
+    );
+  }
+  if (release !== undefined && !ranStudio1(release)) return false;
+  const why =
+    release === undefined
+      ? `Secret ${K8S_NAMES.state} records no installed release, so Studio 1.x may have run here`
+      : `this upgrade comes from LibreDB ${release}, which runs Studio 1.x`;
+  log(
+    `studio: no Studio 1.x instance reported within the last ${LIVE_MINUTES} minutes, but ${why}, and an instance whose ` +
+      `first heartbeat failed sends the next one ${STUDIO_HEARTBEAT_INTERVAL_MS / 1000} s later: waiting ` +
+      `${SECOND_READ_WAIT_MS / 1000} s, then reading the heartbeats once more`,
+  );
+  await sleep(SECOND_READ_WAIT_MS);
+  return true;
+}
+
 export interface StudioUpgrade {
   /** The content of STUDIO_INSTANCES_FILE, or undefined when the init container wrote none. */
   report: string | undefined;
@@ -71,13 +146,11 @@ export interface StudioUpgrade {
 
 /** Refuses a release of Studio 2.x while an instance of Studio 1.x reported within the window. */
 export function checkRunningStudio({ report, recordedRelease, studioVersion, namespace, log }: StudioUpgrade): void {
-  if ((majorOf(studioVersion) ?? 0) < 2) return;
-  if (report === undefined) {
-    throw new Error(`the chart's ${STUDIO_INSTANCES} init container wrote no ${STUDIO_INSTANCES_FILE}`);
-  }
-  if (report.trim() === NO_INSTALLATION) return;
-  if (report.trim() === UNREACHABLE) {
-    if (recordedRelease !== undefined && compareReleaseVersions(recordedRelease, FIRST_STUDIO_2_RELEASE) < 0) {
+  if (!runsStudio2(studioVersion)) return;
+  const live = readReport(report);
+  if (live === NO_INSTALLATION) return;
+  if (live === UNREACHABLE) {
+    if (recordedRelease !== undefined && ranStudio1(recordedRelease)) {
       throw new Error(
         `PostgreSQL did not answer, so this upgrade from LibreDB ${recordedRelease} cannot tell whether its Studio 1.x ` +
           "still runs; bring the database back and run this upgrade again",
@@ -87,11 +160,10 @@ export function checkRunningStudio({ report, recordedRelease, studioVersion, nam
     log(`studio: PostgreSQL did not answer, so no heartbeat was read; ${why}`);
     return;
   }
-  const live = parseResult(studioInstances, parseResults(report).get(STUDIO_INSTANCES), "studio instances");
   for (const { id, version } of live.filter((instance) => majorOf(instance.version) === undefined)) {
     log(`studio: instance ${id} reports the version ${version}, which is no release version, so it counts as no Studio 1.x`);
   }
-  const old = live.filter((instance) => (majorOf(instance.version) ?? 2) < 2);
+  const old = studio1Of(live);
   if (old.length > 0) {
     throw new RefusedError(
       `Studio instance${old.length === 1 ? "" : "s"} ${old.map(({ id, version }) => `${id} (${version})`).join(", ")} ` +

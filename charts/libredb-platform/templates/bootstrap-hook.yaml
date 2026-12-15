@@ -167,6 +167,27 @@ spec:
       # (checkRunningStudio), and a retirement while a connection still uses the kid; it reads both answers from /tmp.
       initContainers:
         {{- include "libredb-platform.platformSqlContainer" (dict "root" . "name" "studio-instances" "file" "/etc/libredb/chart/studio-instances.sql" "output" "/tmp/studio-instances.out" "report" true) | nindent 8 }}
+        # An upgrade from a release of Studio 1.x that saw none waits here until a failed first heartbeat was repeated,
+        # and then reads once more; every other run goes straight on and keeps the first answer (waitForHeartbeat).
+        - name: studio-wait
+          image: {{ include "libredb-platform.image" .Values.platform.image }}
+          imagePullPolicy: {{ .Values.platform.image.pullPolicy }}
+          command:
+            {{- include "libredb-platform.jobCommand" (dict "command" "studio-wait" "withBundle" false) | nindent 12 }}
+          securityContext:
+            {{- include "libredb-platform.containerSecurity" . | nindent 12 }}
+          resources:
+            {{- toYaml .Values.jobs.resources | nindent 12 }}
+          volumeMounts:
+            - name: chart
+              mountPath: /etc/libredb/chart
+              readOnly: true
+            - name: jobs
+              mountPath: /etc/libredb/jobs
+              readOnly: true
+            - name: tmp
+              mountPath: /tmp
+        {{- include "libredb-platform.platformSqlContainer" (dict "root" . "name" "studio-instances-again" "file" "/etc/libredb/chart/studio-instances.sql" "output" "/tmp/studio-instances.out" "report" true "onlyAfter" "/tmp/studio-waited") | nindent 8 }}
         {{- if .Values.platform.sealKeys.retire }}
         {{- include "libredb-platform.platformSqlContainer" (dict "root" . "name" "seal-envelopes" "file" "/etc/libredb/chart/seal-envelopes.sql" "output" "/tmp/seal-envelopes.out") | nindent 8 }}
         {{- end }}

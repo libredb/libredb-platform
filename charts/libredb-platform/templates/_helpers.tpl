@@ -155,7 +155,7 @@ DELETE FROM platform.seal_canary WHERE kid = '{{ . }}';
 An init container that runs one SQL file of the chart as libredb_platform over verified TLS, with the role's password
 from Secret libredb-platform-migrate-env in PGPASSWORD, never on a command line: dict "root" . "name" "file" "output".
 With "report" true it also runs before an installation exists or while its server is down, and writes which of the two
-it met to "output", for the job to decide on.
+it met to "output", for the job to decide on. With "onlyAfter" it runs only when an earlier container left that file.
 */}}
 {{- define "libredb-platform.platformSqlContainer" -}}
 - name: {{ .name }}
@@ -166,6 +166,9 @@ it met to "output", for the job to decide on.
     - -c
     - |
       set -eu
+      {{- with .onlyAfter }}
+      if [ ! -e {{ . }} ]; then exit 0; fi
+      {{- end }}
       {{- if .report }}
       if [ -z "${DATABASE_URL:-}" ]; then echo no-installation > {{ .output }}; exit 0; fi
       {{- end }}

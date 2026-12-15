@@ -21,7 +21,14 @@ import { Redactor } from "../../../src/log/redact";
 import { INPUT_DIR, WORKLOADS } from "../../../src/kubernetes/names";
 import { deleteCanaryScript, envelopeUsesScript } from "../../../src/secrets/seal-rotation";
 import { SEAL_ENVELOPES_FILE } from "../../../src/kubernetes/bootstrap";
-import { NO_INSTALLATION, STUDIO_INSTANCES_FILE, studioInstancesScript, UNREACHABLE } from "../../../src/kubernetes/studio-upgrade";
+import {
+  NO_INSTALLATION,
+  SECOND_READ_WAIT_MS,
+  STUDIO_INSTANCES_FILE,
+  STUDIO_WAITED_FILE,
+  studioInstancesScript,
+  UNREACHABLE,
+} from "../../../src/kubernetes/studio-upgrade";
 import { createCa } from "../../../src/tls/ca";
 
 const CHART = join(import.meta.dir, "..", "..", "..", "..", "charts", "libredb-platform");
@@ -241,7 +248,7 @@ describe("the seal key and AUTH_SECRET rotations", () => {
   test("platform.sealKeys becomes bridge.sealKeys, and by default no job runs SQL for it", () => {
     const defaults = render();
     expect(parseInstallation(installationOf(defaults)).bridge.sealKeys).toEqual({ issueNew: false, retire: [] });
-    expect(podOf(find(defaults, "Job", "libredb-bootstrap")).initContainers.map((container: { name: string }) => container.name)).toEqual(["studio-instances"]);
+    expect(podOf(find(defaults, "Job", "libredb-bootstrap")).initContainers.map((container: { name: string }) => container.name)).toEqual(["studio-instances", "studio-wait", "studio-instances-again"]);
     expect(podOf(find(defaults, "Job", "libredb-restart")).initContainers).toBeUndefined();
     const issuing = parseInstallation(installationOf(render(["platform.sealKeys.issueNew=true", `platform.sealKeys.activeKid=${NEW}`])));
     expect(issuing.bridge.sealKeys).toEqual({ issueNew: true, activeKid: NEW, retire: [] });
@@ -254,8 +261,8 @@ describe("the seal key and AUTH_SECRET rotations", () => {
     expect(find(docs, "ConfigMap", "libredb-bootstrap-chart").data?.["seal-envelopes.sql"]).toBe(envelopeUsesScript(kids));
     expect(find(docs, "ConfigMap", "libredb-chart").data?.["seal-canary.sql"]).toBe(kids.map(deleteCanaryScript).join(""));
     const bootstrap = podOf(find(docs, "Job", "libredb-bootstrap"));
-    expect(bootstrap.initContainers.map((container: { name: string }) => container.name)).toEqual(["studio-instances", "seal-envelopes"]);
-    expect(bootstrap.initContainers[1].command[2]).toContain(`-f /etc/libredb/chart/seal-envelopes.sql > ${SEAL_ENVELOPES_FILE}`);
+    expect(bootstrap.initContainers.map((container: { name: string }) => container.name)).toEqual(["studio-instances", "studio-wait", "studio-instances-again", "seal-envelopes"]);
+    expect(bootstrap.initContainers[3].command[2]).toContain(`-f /etc/libredb/chart/seal-envelopes.sql > ${SEAL_ENVELOPES_FILE}`);
     const restart = podOf(find(docs, "Job", "libredb-restart"));
     expect(restart.initContainers[0].command[2]).toContain("-f /etc/libredb/chart/seal-canary.sql");
     for (const pod of [bootstrap, restart]) {
@@ -363,6 +370,39 @@ describe("the check for a running Studio 1.x", () => {
     } finally {
       rmSync(work, { recursive: true, force: true });
     }
+  });
+
+  test("waits between two reads, and reads again only after a wait", () => {
+    const [first, wait, again] = podOf(find(render(), "Job", "libredb-bootstrap")).initContainers;
+    expect([first.name, wait.name, again.name]).toEqual(["studio-instances", "studio-wait", "studio-instances-again"]);
+    expect(wait.command[2]).toContain("libredb-jobs.cjs studio-wait");
+    const work = mkdtempSync(join(tmpdir(), "libredb-studio-again-"));
+    writeFileSync(join(work, "psql"), ["#!/bin/sh", 'case " $* " in *" -f "*) echo second ;; esac'].join("\n"), { mode: 0o755 });
+    const script = (again.command[2] as string)
+      .replaceAll(STUDIO_INSTANCES_FILE, join(work, "out"))
+      .replaceAll(STUDIO_WAITED_FILE, join(work, "waited"));
+    const run = () => {
+      const { exitCode } = Bun.spawnSync(["/bin/sh", "-c", script], {
+        env: { PATH: `${work}:/usr/bin:/bin`, DATABASE_URL: "postgresql://libredb_platform:pw@libredb-postgres:5432/libredb" },
+      });
+      return { exitCode, out: readFileSync(join(work, "out"), "utf8") };
+    };
+    try {
+      writeFileSync(join(work, "out"), "first\n");
+      expect(run()).toEqual({ exitCode: 0, out: "first\n" });
+      writeFileSync(join(work, "waited"), "");
+      expect(run()).toEqual({ exitCode: 0, out: "second\n" });
+    } finally {
+      rmSync(work, { recursive: true, force: true });
+    }
+  });
+
+  test("leaves the job's deadline and the guides' helm timeout room for both reads and the wait", () => {
+    const job = find(render(), "Job", "libredb-bootstrap");
+    // The slowest attempt: each read gives up after 30 tries of 3 s to connect and 1 s of sleep, and one last try.
+    const slowest = 2 * (30 * 4 + 3) + SECOND_READ_WAIT_MS / 1000;
+    expect(slowest).toBeLessThan(600);
+    expect(job.spec.activeDeadlineSeconds).toBeGreaterThan(slowest);
   });
 });
 

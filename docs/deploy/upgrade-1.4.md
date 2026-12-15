@@ -94,7 +94,9 @@ Then run `helm upgrade` as [Upgrade](install-kubernetes.md#upgrade) shows, witho
 The reason is Studio's own store: Kubernetes starts the new pod before it stops the old one, and a Studio 1.x that reads a credential Studio 2.x stored drops it, and deletes it for good with its next save.
 So the upgrade's bootstrap job refuses to go on while an instance of Studio 1.x reported within the last 2 minutes, which is what the `sleep` waits out.
 `helm upgrade` then fails before it changes anything, the old release keeps running, and `kubectl -n libredb logs job/libredb-bootstrap` names the instance, its version and the command that stops it.
-The check is a safety net and not a replacement for the stop: a Studio that started within the last half minute may not have reported yet.
+When the job sees no Studio 1.x, it waits 45 seconds and looks once more before it goes on, because a Studio that has just started may miss its first report and sends the next one 30 seconds later.
+While it waits, `kubectl -n libredb logs job/libredb-bootstrap -c studio-wait` says why; an upgrade from 1.4.0 or later does not wait.
+The check is a safety net and not a replacement for the stop: it cannot see a Studio 1.x that starts after the second look, or one whose reports keep failing.
 The upgrade starts Studio again with the replicas of your values; until it succeeds, Studio stays stopped.
 `--atomic`, or `helm rollback` after a failed upgrade, would bring Studio 1.x back on a store that Studio 2.x may have written, with the same loss; fix the cause and run the upgrade again instead.
 
