@@ -292,6 +292,27 @@ describe('the engines Platform offers', () => {
     ])
   })
 
+  it('every credential the catalog requires refuses a value of only whitespace, nonEmpty or nonBlank, and is never trimmed', () => {
+    let checked = 0
+    for (const entry of governable) {
+      const spec = engineSpec(entry.id)
+      const base = minimal(entry).credential
+      for (const { key, rules } of entry.credentials) {
+        if (rules?.required === undefined) continue
+        // A PEM key is also refused as no PEM; every refusal is at the key.
+        const paths = [...new Set(issuePaths(spec.credential.safeParse({ ...base, [key]: '   ' })))]
+        expect([entry.id, key, paths]).toEqual([entry.id, key, [key]])
+        checked += 1
+      }
+    }
+    // databend user, rabbitmq user and password, snowflake user, private key and access token.
+    expect(checked).toBe(6)
+    expect(engineSpec('snowflake').credential.safeParse({ user: ' u ', privateKey: KEY_PEM }).data).toEqual({
+      user: ' u ',
+      privateKey: KEY_PEM,
+    })
+  })
+
   it("a published format and length range are checked as Studio's admission checks them", () => {
     expect(issuePaths(engineSpec('kubernetes').definition.safeParse({ host: 'k8s.internal', database: 'Default' }))).toEqual([
       'database',

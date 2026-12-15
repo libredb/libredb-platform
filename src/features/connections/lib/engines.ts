@@ -118,7 +118,9 @@ function textSchema(control: FieldControl, rules: KeyRules, required: boolean, t
   let schema = (trim ? text.trim() : text)
     .min(1, required ? `${label} is required` : `${label} must not be blank`)
     .max(max, `${label} must be at most ${max} characters`)
-  if (rules.required === 'nonBlank') schema = schema.refine((value) => value.trim() !== '', `${label} is required`)
+  // A required credential is not only whitespace, nonEmpty or nonBlank: a package's own seed check may skip a blank
+  // one, and none signs in. It is kept as written; a definition value is trimmed already.
+  if (!trim && rules.required !== undefined) schema = schema.refine((value) => value.trim() !== '', `${label} is required`)
   if (control.kind === 'pem') schema = schema.regex(PEM, `${label} must be PEM`)
   const { format, length, host } = rules
   if (format !== undefined) {
