@@ -374,6 +374,18 @@ describe("rendered environments against the pinned app images", () => {
     LONG,
   );
 
+  test.each([
+    ["SEED_KUBERNETES_DISCOVERY_PATH", "/etc/libredb/discovery/export.json"],
+    ["KUBERNETES_ACCESS_REVIEW", "on"],
+    ["LIBREDB_PROVIDER_INSTALL", "store"],
+  ])(
+    "the Studio image exits 1 naming %s when it is set beside governance",
+    async (variable, value) => {
+      await expectStudioRefusal(`studio-${variable.toLowerCase().replaceAll("_", "-")}`, { ...studioEnv, [variable]: value }, variable);
+    },
+    LONG,
+  );
+
   test(
     "the Studio image exits 1 naming GOVERNANCE_PRIVATE_KEYS_FILE when the keyring holds 17 keys",
     async () => {

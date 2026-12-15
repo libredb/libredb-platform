@@ -29,8 +29,14 @@ describe("renderStudioEnv", () => {
     for (const key of STUDIO_FORBIDDEN) expect(Object.keys(env)).not.toContain(key);
   });
 
-  test("lists OIDC_ROLE_PREFIX among the variables that must be unset, because Studio 1.1.0 refuses it in governance mode", () => {
-    expect(STUDIO_FORBIDDEN).toContain("OIDC_ROLE_PREFIX");
+  test("lists the variables Studio 2.1.0 refuses beside governance mode among those that must be unset", () => {
+    expect(STUDIO_FORBIDDEN).toEqual(
+      expect.arrayContaining(["OIDC_ROLE_PREFIX", "SEED_KUBERNETES_DISCOVERY_PATH", "KUBERNETES_ACCESS_REVIEW", "LIBREDB_PROVIDER_INSTALL"]),
+    );
+  });
+
+  test("names the engines Studio admits, because Studio 2.x admits none while GOVERNANCE_ALLOWED_ENGINES is unset", () => {
+    expect(renderStudioEnv(desiredFixture(), inputs).GOVERNANCE_ALLOWED_ENGINES).toBe("postgres,mysql,mssql,oracle,mongodb,redis");
   });
 
   test("writes the governance values of contracts/env-inventory.yaml", () => {
@@ -58,6 +64,7 @@ describe("renderStudioEnv", () => {
       GOVERNANCE_POSTGRES_URL: url,
       GOVERNANCE_POSTGRES_SCHEMA: "bridge",
       GOVERNANCE_PRIVATE_KEYS_FILE: "/etc/libredb/governance/keyring.json",
+      GOVERNANCE_ALLOWED_ENGINES: "postgres,mysql,mssql,oracle,mongodb,redis",
       GOVERNANCE_INSTANCE_ID: "libredb-studio",
       NODE_EXTRA_CA_CERTS: "/etc/libredb/ca/ca.crt",
       NO_PROXY:
@@ -65,7 +72,7 @@ describe("renderStudioEnv", () => {
       no_proxy:
         "platform.example.com,studio.example.com,auth.example.com,postgres,.svc,.cluster.local,localhost,127.0.0.1",
       PORT: "3000",
-      NODE_OPTIONS: "--max-old-space-size=384",
+      NODE_OPTIONS: "--max-old-space-size=384 --max-semi-space-size=8",
     });
   });
 

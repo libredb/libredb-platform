@@ -3,6 +3,7 @@ import path from 'node:path'
 import { describe, expect, it } from 'vitest'
 import { z } from 'zod'
 import { PLAINTEXT_KEYS } from '@/shared/lib/sealing/lsb1'
+import { STUDIO_ENV } from '../../../../installer/src/contracts/studio'
 import { ENGINE_IDS, ENGINES, isEngineId, type EngineId } from './engines'
 
 // Studio's contract manifest, vendored by scripts/vendor-studio-governance.mjs.
@@ -220,5 +221,15 @@ describe('engines', () => {
       // Each engine accepts its minimal definition, a port, an SSL mode and skipObjectScan at least.
       expect(accepted, engine).toBeGreaterThan(4)
     }
+  })
+})
+
+describe('the engines Studio admits in an install', () => {
+  // Studio 2.x admits no engine while GOVERNANCE_ALLOWED_ENGINES is unset, so the installer writes it, and the chart
+  // passes the same value: installer/test/unit/kubernetes/chart.test.ts holds the chart's Studio env equal to the
+  // installer's renderStudioEnv.
+  it("the installer's Studio env names every engine Platform offers in GOVERNANCE_ALLOWED_ENGINES, and only those", () => {
+    expect(STUDIO_ENV.GOVERNANCE_ALLOWED_ENGINES).toMatchObject({ producer: 'installer', value: ENGINE_IDS.join(','), when: 'always' })
+    expect(ENGINE_IDS).toEqual(OFFERED)
   })
 })
