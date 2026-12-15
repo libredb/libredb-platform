@@ -102,6 +102,7 @@ describe('sealSecret', () => {
         'key-order',
         'write-level',
         'every-plaintext-key',
+        'engine-credential-key',
       ]),
     )
     for (const source of positive) {
@@ -157,6 +158,23 @@ describe('sealSecret', () => {
     expect(sealErrorCode(() => sealVector(app, { password: '\u015f'.repeat(Math.floor(room / 2) + 1) }))).toBe(
       'PLAINTEXT_INVALID',
     )
+  })
+
+  it("seals an engine's own credential key for that engine only, as Studio opens it, and the canary with the plaintext keys alone", () => {
+    // The redis vector carries sentinelPassword, a credential key only redis lists in the engine catalog.
+    const redis = vector('engine-credential-key')
+    expect(Object.keys(redis.plaintext)).toContain('sentinelPassword')
+    expect(sealVector(redis)).toBe(redis.envelope)
+
+    // Studio refuses the same plaintext for postgres, and the sealer refuses to seal it.
+    const other = vector('plaintext-credential-key-of-another-engine')
+    expect(other.binding.engine).toBe('postgres')
+    expect(other.expected).toBe('PLAINTEXT_INVALID')
+    expect(sealErrorCode(() => sealVector(other))).toBe('PLAINTEXT_INVALID')
+
+    // The canary's engine is in no catalog, so only the nine plaintext keys pass.
+    const canary = vector('canary')
+    expect(sealErrorCode(() => sealVector(canary, { user: 'libredb-canary', sentinelPassword: 'x' }))).toBe('PLAINTEXT_INVALID')
   })
 
   it('refuses a value that is not a string and a plaintext that is not a JSON object with PLAINTEXT_INVALID', () => {

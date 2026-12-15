@@ -23,10 +23,14 @@ import {
   generateKeyPairSync,
   type KeyObject,
 } from 'node:crypto'
+import { engineCredentialKeys } from '../engine-catalog/catalog'
 import { AppError } from '../errors'
 import { canonicalDefinition, canonicalJson, isPlainObject } from './jcs'
 
-/** The keys a credential set may carry, each with a string value; none of them belongs in a definition. */
+/**
+ * The keys a credential set of every engine may carry, each with a string value; none of them belongs in a definition.
+ * An engine's own credential keys in the engine catalog, such as redis's sentinelPassword, join them for that engine.
+ */
 export const PLAINTEXT_KEYS = [
   'user',
   'password',
@@ -44,8 +48,8 @@ export const PLAINTEXT_MAX_BYTES = 65536
 
 export type PlaintextKey = (typeof PLAINTEXT_KEYS)[number]
 
-/** A complete credential set for one level of a connection. */
-export type CredentialSet = Readonly<Partial<Record<PlaintextKey, string>>>
+/** A complete credential set for one level of a connection: plaintext keys and the engine's own credential keys. */
+export type CredentialSet = Readonly<Record<string, string>>
 
 /** The row an envelope is sealed for. */
 export interface SealBinding {
@@ -75,7 +79,7 @@ export type SealErrorCode = 'FORMAT' | 'LOW_ORDER_POINT' | 'PLAINTEXT_INVALID'
 const SEAL_ERROR_MESSAGES: Readonly<Record<SealErrorCode, string>> = {
   FORMAT: 'The text is not an lsb1 envelope',
   LOW_ORDER_POINT: 'The seal public key gives an all-zero Diffie-Hellman result, so nothing can be sealed to it',
-  PLAINTEXT_INVALID: `A credential set must be a JSON object of at most ${PLAINTEXT_MAX_BYTES} UTF-8 bytes whose keys are lsb1 credential keys and whose values are strings`,
+  PLAINTEXT_INVALID: `A credential set must be a JSON object of at most ${PLAINTEXT_MAX_BYTES} UTF-8 bytes whose keys are lsb1 credential keys of its engine and whose values are strings`,
 }
 
 /**
@@ -213,13 +217,16 @@ function keySchedule(sharedSecret: Uint8Array): { key: Buffer; baseNonce: Buffer
 
 /**
  * The UTF-8 of the JSON text of a credential set, refused as PLAINTEXT_INVALID unless it is a JSON object
- * of at most PLAINTEXT_MAX_BYTES bytes whose keys are plaintext keys and whose values are strings.
+ * of at most PLAINTEXT_MAX_BYTES bytes whose keys are plaintext keys or credential keys of `engine` in the engine
+ * catalog, and whose values are strings, the set Studio's opener admits for the binding's engine.
  * The text is what `JSON.stringify` writes, which Studio's opener parses.
  */
-function plaintextBytes(plaintext: unknown): Buffer {
+function plaintextBytes(plaintext: unknown, engine: string): Buffer {
   if (!isPlainObject(plaintext)) throw new SealError('PLAINTEXT_INVALID')
+  const engineKeys = engineCredentialKeys(engine)
   for (const [key, value] of Object.entries(plaintext)) {
-    if (!PLAINTEXT_KEY_SET.has(key) || typeof value !== 'string') throw new SealError('PLAINTEXT_INVALID')
+    const admitted = PLAINTEXT_KEY_SET.has(key) || engineKeys.includes(key)
+    if (!admitted || typeof value !== 'string') throw new SealError('PLAINTEXT_INVALID')
   }
   const bytes = Buffer.from(JSON.stringify(plaintext), 'utf8')
   if (bytes.length > PLAINTEXT_MAX_BYTES) {
@@ -255,7 +262,7 @@ export function bindingAad(binding: SealBinding, kid: string): Buffer {
  * values lsb1 admits throws a CanonicalJsonError, and a key that is not 32 bytes a RangeError.
  */
 export function sealSecret(input: SealInput, publicKey: Uint8Array, deps: SealDeps = {}): string {
-  const plaintext = plaintextBytes(input.plaintext)
+  const plaintext = plaintextBytes(input.plaintext, input.engine)
   try {
     const kid = kidOf(publicKey)
     const aad = bindingAad(input, kid)
