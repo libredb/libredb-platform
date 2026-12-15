@@ -1,0 +1,32 @@
+# Dependabot updates the npm manifests and the Bun installer through separate entries.
+# Without this file, its grouped npm security job also took /installer, whose bun.lock the npm updater refuses, and the
+# whole job failed, updates of the other two directories included.
+
+version: 2
+
+updates:
+  # Security updates only: a limit of 0 turns version updates off and leaves security updates on.
+  # docker/migrator pins the versions the root installs (docker/migrator/versions.test.ts), so one pull request updates
+  # both.
+  - package-ecosystem: "npm"
+    directories:
+      - "/"
+      - "/docker/migrator"
+    schedule:
+      interval: "weekly"
+    open-pull-requests-limit: 0
+    groups:
+      npm-security:
+        applies-to: "security-updates"
+        patterns: ["*"]
+
+  # Dependabot has no security updates for Bun, so weekly version updates bring the installer's fixes.
+  # A zod update also needs `bun run build:helm-jobs`, which installer/test/unit/kubernetes/bundle.test.ts checks.
+  - package-ecosystem: "bun"
+    directory: "/installer"
+    schedule:
+      interval: "weekly"
+    groups:
+      installer:
+        patterns: ["*"]
+        update-types: ["minor", "patch"]
