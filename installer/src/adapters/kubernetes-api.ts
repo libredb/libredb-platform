@@ -177,6 +177,14 @@ export class KubernetesApi implements KubernetesObjects {
     return (await this.#get("configmaps", name))?.data;
   }
 
+  async serviceExists(name: string): Promise<boolean> {
+    const path = `/api/v1/namespaces/${encodeURIComponent(this.#options.namespace)}/services/${encodeURIComponent(name)}`;
+    const response = await this.#request("GET", path);
+    if (response.status !== 404 && !response.ok) throw new KubernetesApiError("GET", path, response.status, await reasonOf(response));
+    await response.body?.cancel();
+    return response.ok;
+  }
+
   async restart(workload: Workload, at: Date): Promise<"restarted" | "absent"> {
     const path = `/apis/apps/v1/namespaces/${encodeURIComponent(this.#options.namespace)}/${workload.kind}/${encodeURIComponent(workload.name)}`;
     const patch = { spec: { template: { metadata: { annotations: { [RESTARTED_AT]: at.toISOString() } } } } };

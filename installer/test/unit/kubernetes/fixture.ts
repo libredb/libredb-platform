@@ -85,6 +85,13 @@ export class MemoryObjects implements KubernetesObjects {
     return this.pods.get(key) ?? [new Date("2000-01-01T00:00:00Z")];
   }
 
+  /** The Services that exist, such as the managed PostgreSQL server's while the Helm release is installed. */
+  readonly services = new Set<string>();
+
+  async serviceExists(name: string): Promise<boolean> {
+    return this.services.has(name);
+  }
+
   async restart(workload: Workload): Promise<"restarted" | "absent"> {
     const key = `${workload.kind}/${workload.name}`;
     if (!this.workloads.has(key)) return "absent";

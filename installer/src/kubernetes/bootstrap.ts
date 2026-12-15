@@ -26,6 +26,7 @@ import { checkImmutable, immutableFieldsOf } from "../state/immutable";
 import { emptyState, parseState, type InstallerState } from "../state/store";
 import { buildCaBundle, caBundleFiles, postgresCaBundleFile, type CaBundleInput } from "../tls/bundle";
 import { createCa, type KeyedCertificate } from "../tls/ca";
+import { parseCertificate } from "../tls/inspect";
 import { issueLeaf } from "../tls/leaf";
 import { desiredTls, planTls, type ObservedTls } from "../tls/plan";
 import { ExitCode } from "../cli/exit-codes";
@@ -54,6 +55,8 @@ export interface KubernetesObjects {
   restart(workload: Workload, at: Date): Promise<"restarted" | "absent">;
   /** When each pod of a workload was created, or undefined when the workload does not exist. */
   podsCreated(workload: Workload): Promise<Date[] | undefined>;
+  /** Whether the namespace has the Service. */
+  serviceExists(name: string): Promise<boolean>;
   /** Creates the Secret or replaces its data. */
   putSecret(name: string, data: ObjectData, type?: "Opaque" | "kubernetes.io/tls"): Promise<void>;
   /** Creates the ConfigMap or replaces its data and its binary data. */
@@ -543,11 +546,22 @@ export async function runBootstrap(input: BootstrapInput, io: BootstrapIO): Prom
     );
   }
   await checkRelease(io.objects, manifest.version);
-  checkRunningStudio({
+  await checkRunningStudio({
     report: io.readFile(STUDIO_INSTANCES_FILE),
     recordedRelease: (await io.objects.getSecret(K8S_NAMES.state))?.[RELEASE_KEY],
     studioVersion: manifest.studio.reportedVersion,
     namespace: config.kubernetes.namespace,
+    managedPostgres:
+      config.postgres.mode === "managed"
+        ? {
+            serviceExists: () => io.objects.serviceExists(K8S_NAMES.postgres),
+            certificateExpiry: async () => {
+              const certPem = (await io.objects.getSecret(K8S_NAMES.tls))?.[leafCert("postgres")];
+              return certPem === undefined ? undefined : parseCertificate(certPem, `postgres.crt of Secret ${K8S_NAMES.tls}`).validToDate;
+            },
+          }
+        : undefined,
+    now: io.now(),
     log: io.log,
   });
   const state = checkInstallation(await loadState(io.objects), config);

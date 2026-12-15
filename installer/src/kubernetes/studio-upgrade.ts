@@ -87,7 +87,14 @@ function readReport(report: string | undefined): typeof NO_INSTALLATION | typeof
   return parseResult(studioInstances, parseResults(report).get(STUDIO_INSTANCES), "studio instances");
 }
 
-const studio1Of = (live: StudioInstances) => live.filter((instance) => (majorOf(instance.version) ?? 2) < 2);
+/**
+ * The instances that may run Studio 1.x: those that report it and, when the release before ran Studio 1.x, those whose
+ * version names no release, such as a site's own build.
+ */
+const studio1Of = (live: StudioInstances, recordedRelease: string | undefined) => {
+  const unreadable = recordedRelease !== undefined && ranStudio1(recordedRelease) ? 1 : 2;
+  return live.filter((instance) => (majorOf(instance.version) ?? unreadable) < 2);
+};
 
 export interface HeartbeatWait {
   /** The first report, the content of STUDIO_INSTANCES_FILE. */
@@ -108,7 +115,7 @@ export interface HeartbeatWait {
 export async function waitForHeartbeat({ report, recordedRelease, studioVersion, log, sleep }: HeartbeatWait): Promise<boolean> {
   if (!runsStudio2(studioVersion)) return false;
   const live = readReport(report);
-  if (typeof live === "string" || studio1Of(live).length > 0) return false;
+  if (typeof live === "string" || studio1Of(live, undefined).length > 0) return false;
   let release: string | undefined;
   try {
     release = await recordedRelease();
@@ -120,6 +127,7 @@ export async function waitForHeartbeat({ report, recordedRelease, studioVersion,
     );
   }
   if (release !== undefined && !ranStudio1(release)) return false;
+  if (studio1Of(live, release).length > 0) return false;
   const why =
     release === undefined
       ? `Secret ${K8S_NAMES.state} records no installed release, so Studio 1.x may have run here`
@@ -133,6 +141,14 @@ export async function waitForHeartbeat({ report, recordedRelease, studioVersion,
   return true;
 }
 
+/** What the job can find out about a managed PostgreSQL server that does not answer. */
+export interface ManagedPostgres {
+  /** Whether the server's Service exists, as it does for as long as the Helm release is installed. */
+  serviceExists: () => Promise<boolean>;
+  /** The end of the server's certificate, or undefined when none is stored. */
+  certificateExpiry: () => Promise<Date | undefined>;
+}
+
 export interface StudioUpgrade {
   /** The content of STUDIO_INSTANCES_FILE, or undefined when the init container wrote none. */
   report: string | undefined;
@@ -141,29 +157,59 @@ export interface StudioUpgrade {
   /** The version the release's Studio build reports. */
   studioVersion: string;
   namespace: string;
+  /** undefined with an external server, whose state the job cannot see. */
+  managedPostgres: ManagedPostgres | undefined;
+  now: Date;
   log: (line: string) => void;
 }
 
-/** Refuses a release of Studio 2.x while an instance of Studio 1.x reported within the window. */
-export function checkRunningStudio({ report, recordedRelease, studioVersion, namespace, log }: StudioUpgrade): void {
-  if (!runsStudio2(studioVersion)) return;
-  const live = readReport(report);
-  if (live === NO_INSTALLATION) return;
-  if (live === UNREACHABLE) {
-    if (recordedRelease !== undefined && ranStudio1(recordedRelease)) {
-      throw new Error(
-        `PostgreSQL did not answer, so this upgrade from LibreDB ${recordedRelease} cannot tell whether its Studio 1.x ` +
-          "still runs; bring the database back and run this upgrade again",
-      );
-    }
+/**
+ * Decides for a server that did not answer. After `helm uninstall` the installation's Secrets stay and its server is
+ * gone until the hook is done, and `helm template` and Argo CD render an upgrade as an install, so only the server's
+ * Service tells an uninstalled release from one whose database is down. An expired certificate stops every client, and
+ * the bootstrap job of either release renews it, so that refusal names the one that brings no Studio 2.x.
+ */
+async function checkWithoutDatabase({ recordedRelease, namespace, managedPostgres, now, log }: StudioUpgrade): Promise<void> {
+  if (recordedRelease === undefined || !ranStudio1(recordedRelease)) {
     const why = recordedRelease === undefined ? "no release is recorded as installed" : `LibreDB ${recordedRelease} runs Studio 2.x`;
     log(`studio: PostgreSQL did not answer, so no heartbeat was read; ${why}`);
     return;
   }
-  for (const { id, version } of live.filter((instance) => majorOf(instance.version) === undefined)) {
+  if (managedPostgres !== undefined && !(await managedPostgres.serviceExists())) {
+    log(
+      `studio: LibreDB ${recordedRelease} ran in this namespace and is uninstalled: the Service ${K8S_NAMES.postgres} does not ` +
+        "exist, so no Studio reaches the database",
+    );
+    return;
+  }
+  const unknown = `this upgrade from LibreDB ${recordedRelease} cannot tell whether its Studio 1.x still runs`;
+  const expiry = await managedPostgres?.certificateExpiry();
+  if (expiry !== undefined && expiry.getTime() < now.getTime()) {
+    throw new RefusedError(
+      `the certificate of ${K8S_NAMES.postgres} expired on ${expiry.toISOString()}, so nothing can connect to it and ${unknown}: ` +
+        `run \`helm upgrade\` with the chart and the values of LibreDB ${recordedRelease} and without --wait, which renews the ` +
+        "certificate and restarts PostgreSQL, then stop Studio and run this upgrade again",
+      ExitCode.PreflightFailed,
+    );
+  }
+  throw new RefusedError(
+    `PostgreSQL did not answer, so ${unknown}; \`kubectl -n ${namespace} logs job/libredb-bootstrap -c ${STUDIO_INSTANCES}\` ` +
+      "has the server's answer: bring the database back and run this upgrade again",
+    ExitCode.PreflightFailed,
+  );
+}
+
+/** Refuses a release of Studio 2.x while an instance of Studio 1.x reported within the window. */
+export async function checkRunningStudio(upgrade: StudioUpgrade): Promise<void> {
+  const { report, recordedRelease, studioVersion, namespace, log } = upgrade;
+  if (!runsStudio2(studioVersion)) return;
+  const live = readReport(report);
+  if (live === NO_INSTALLATION) return;
+  if (live === UNREACHABLE) return checkWithoutDatabase(upgrade);
+  const old = studio1Of(live, recordedRelease);
+  for (const { id, version } of live.filter((instance) => majorOf(instance.version) === undefined && !old.includes(instance))) {
     log(`studio: instance ${id} reports the version ${version}, which is no release version, so it counts as no Studio 1.x`);
   }
-  const old = studio1Of(live);
   if (old.length > 0) {
     throw new RefusedError(
       `Studio instance${old.length === 1 ? "" : "s"} ${old.map(({ id, version }) => `${id} (${version})`).join(", ")} ` +

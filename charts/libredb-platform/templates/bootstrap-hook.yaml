@@ -50,6 +50,13 @@ rules:
     resources: ["configmaps"]
     resourceNames: {{ toJson $configMaps }}
     verbs: ["get", "update"]
+  {{- if $managedPg }}
+  # Tells an uninstalled release, whose Secrets stay, from one whose database is down (checkWithoutDatabase).
+  - apiGroups: [""]
+    resources: ["services"]
+    resourceNames: ["libredb-postgres"]
+    verbs: ["get"]
+  {{- end }}
 ---
 apiVersion: rbac.authorization.k8s.io/v1
 kind: RoleBinding

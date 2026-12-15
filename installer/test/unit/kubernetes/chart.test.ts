@@ -372,6 +372,17 @@ describe("the check for a running Studio 1.x", () => {
     }
   });
 
+  test("may read one Service, the managed PostgreSQL server's, and none with an external server", () => {
+    const services = (settings: string[]) => find(render(settings), "Role", "libredb-bootstrap").rules?.filter((rule: { resources: string[] }) => rule.resources.includes("services"));
+    expect(services([])).toEqual([{ apiGroups: [""], resources: ["services"], resourceNames: ["libredb-postgres"], verbs: ["get"] }]);
+    expect(services(["postgresql.mode=external", "postgresql.external.host=pg.corp.example"])).toEqual([]);
+  });
+
+  test("is the same for an install, an upgrade and `helm template` as Argo CD runs it", () => {
+    const job = (args: string[]) => find(render([], args), "Job", "libredb-bootstrap").spec;
+    expect(job(["--is-upgrade"])).toEqual(job([]));
+  });
+
   test("waits between two reads, and reads again only after a wait", () => {
     const [first, wait, again] = podOf(find(render(), "Job", "libredb-bootstrap")).initContainers;
     expect([first.name, wait.name, again.name]).toEqual(["studio-instances", "studio-wait", "studio-instances-again"]);
