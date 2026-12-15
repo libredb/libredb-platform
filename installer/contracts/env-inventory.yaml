@@ -397,12 +397,14 @@ variables:
     secret: false
     producer: installer
     value: "3000"
+  # The Studio image's own value since Studio 2.1.0, which caps V8's young generation at 8 MB semi-spaces; an
+  # env file value replaces the image's whole NODE_OPTIONS, so it repeats both flags.
   - name: NODE_OPTIONS
     apps: [studio]
     required: optional
     secret: false
     producer: installer
-    value: --max-old-space-size=384
+    value: --max-old-space-size=384 --max-semi-space-size=8
   - name: PLATFORM_LICENSE
     apps: [platform]
     required: self-hosted

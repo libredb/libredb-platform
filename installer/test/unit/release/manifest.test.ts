@@ -79,9 +79,9 @@ describe("release manifest", () => {
     expect(manifest.images.platform.repository).toBe("ghcr.io/libredb/libredb-platform");
     expect(manifest.version).toBe("1.3.1");
     expect(manifest.images.platform.version).toBe("1.3.0");
-    expect(manifest.images.studio.version).toBe("1.1.0");
-    expect(manifest.studioChart.version).toBe("0.1.103");
-    expect(manifest.studio.reportedVersion).toBe("1.1.0");
+    expect(manifest.images.studio.version).toBe("2.1.0");
+    expect(manifest.studioChart.version).toBe("0.1.129");
+    expect(manifest.studio.reportedVersion).toBe("2.1.0");
     expect(manifest.images.keycloak.version).toBe("26.8.1");
     expect(manifest.images.postgres.version).toBe("18.6");
     // The "logout hint" test of e2e/interop.spec.ts passed against the pinned Keycloak.

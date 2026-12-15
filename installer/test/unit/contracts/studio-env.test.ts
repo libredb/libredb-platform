@@ -72,7 +72,7 @@ describe("renderStudioEnv", () => {
       no_proxy:
         "platform.example.com,studio.example.com,auth.example.com,postgres,.svc,.cluster.local,localhost,127.0.0.1",
       PORT: "3000",
-      NODE_OPTIONS: "--max-old-space-size=384",
+      NODE_OPTIONS: "--max-old-space-size=384 --max-semi-space-size=8",
     });
   });
 

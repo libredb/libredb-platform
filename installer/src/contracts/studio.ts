@@ -302,7 +302,7 @@ export const STUDIO_ENV: Readonly<Record<StudioEnvKey, EnvDescriptor>> = {
     required: "optional",
     secret: false,
     producer: "installer",
-    value: "--max-old-space-size=384",
+    value: "--max-old-space-size=384 --max-semi-space-size=8",
     when: "always",
   },
 };
