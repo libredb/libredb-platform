@@ -55,6 +55,8 @@ export function envConditions(desired: DesiredInstallation, caller: CallerCondit
     keycloakAdminUrl: desired.keycloak.platformAdminUrl !== undefined,
     logoutHintVerified: desired.logoutHintVerified,
     mobileClient: desired.clients.mobile !== undefined,
+    storedCredentialsReseal: desired.storedCredentials === "reseal",
+    storedCredentialsRequireV2: desired.storedCredentials === "require-v2",
     volumeSize: caller.volumeSize,
     authSecretPrevious: caller.authSecretPrevious,
   };

@@ -83,6 +83,8 @@ data:
     {{- include "libredb-platform.installation" . | nindent 4 }}
   chart.json: |
     {{- include "libredb-platform.chartSettings" . | nindent 4 }}
+  studio-instances.sql: |
+    {{- include "libredb-platform.studioInstancesSql" . | nindent 4 }}
   {{- if .Values.platform.sealKeys.retire }}
   seal-envelopes.sql: |
     {{- include "libredb-platform.sealEnvelopesSql" . | nindent 4 }}
@@ -161,11 +163,13 @@ spec:
       securityContext:
         {{- include "libredb-platform.podSecurity" (dict "root" $ "uid" 1001) | nindent 8 }}
       {{- include "libredb-platform.platformScheduling" $ | nindent 6 }}
-      {{- if .Values.platform.sealKeys.retire }}
-      # A retirement needs the connections each retired kid still seals, which the bootstrap job reads from /tmp.
+      # The bootstrap job refuses an upgrade to Studio 2.x while an instance of Studio 1.x still reports
+      # (checkRunningStudio), and a retirement while a connection still uses the kid; it reads both answers from /tmp.
       initContainers:
+        {{- include "libredb-platform.platformSqlContainer" (dict "root" . "name" "studio-instances" "file" "/etc/libredb/chart/studio-instances.sql" "output" "/tmp/studio-instances.out" "report" true) | nindent 8 }}
+        {{- if .Values.platform.sealKeys.retire }}
         {{- include "libredb-platform.platformSqlContainer" (dict "root" . "name" "seal-envelopes" "file" "/etc/libredb/chart/seal-envelopes.sql" "output" "/tmp/seal-envelopes.out") | nindent 8 }}
-      {{- end }}
+        {{- end }}
       containers:
         - name: bootstrap
           image: {{ include "libredb-platform.image" .Values.platform.image }}
@@ -210,6 +214,8 @@ spec:
                 path: installation.json
               - key: chart.json
                 path: chart.json
+              - key: studio-instances.sql
+                path: studio-instances.sql
               {{- if .Values.platform.sealKeys.retire }}
               - key: seal-envelopes.sql
                 path: seal-envelopes.sql
@@ -250,11 +256,11 @@ spec:
               - key: {{ $.Values.platform.authSecretPrevious.key }}
                 path: auth-secret-previous
         {{- end }}
-        {{- if .Values.platform.sealKeys.retire }}
         - name: installation-ca
           configMap:
             name: libredb-ca
-        {{- end }}
+            # Absent until the first bootstrap job wrote it.
+            optional: true
         {{- if and (eq .Values.keycloak.mode "external") (eq .Values.keycloak.external.provisioning "manual") }}
         - name: keycloak-clients
           secret:

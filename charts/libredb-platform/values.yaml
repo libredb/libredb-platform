@@ -45,6 +45,10 @@ platform:
     issueNew: false
     activeKid: ""
     retire: []
+  # -- How Studio treats the credentials in its own store, as studio.storedCredentials of the installation: accept-v1
+  # reads what Studio 1.x sealed, reseal seals those values again when Studio starts, and require-v2 refuses them from
+  # then on. Follow installer/docs/runbooks/studio-stored-credentials.md, one helm upgrade per step.
+  studioStoredCredentials: accept-v1
   # -- During a rotation of Platform's AUTH_SECRET: a Secret that holds the previous value, which Platform keeps
   # accepting for the sessions it signed, as platform.authSecretPreviousFile of the installation.
   authSecretPrevious:
@@ -278,8 +282,9 @@ studio:
     - name: NODE_EXTRA_CA_CERTS
       value: /etc/libredb/ca/ca.crt
   # -- The installer's environment of Studio that this chart has no value for (NO_PROXY, HTTPS_PROXY with
-  # network.httpsProxy, and OIDC_BEARER_AUDIENCE and OIDC_BEARER_CLIENT_IDS with mobile.enabled), which the bootstrap
-  # job writes.
+  # network.httpsProxy, OIDC_BEARER_AUDIENCE and OIDC_BEARER_CLIENT_IDS with mobile.enabled, and
+  # STORAGE_ENCRYPTION_RESEAL or STORAGE_ENCRYPTION_REQUIRE_V2 with platform.studioStoredCredentials), which the
+  # bootstrap job writes.
   extraEnvFrom:
     - secretRef:
         name: libredb-studio-network-env

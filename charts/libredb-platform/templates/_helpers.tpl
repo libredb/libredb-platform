@@ -96,6 +96,7 @@ the installer's schema (installer/src/config/schema.ts). It holds no secret, onl
 {{- $doc := dict "apiVersion" "install.libredb.org/v1" "kind" "LibreDBInstallation" "metadata" (dict "name" .Values.installation.name) "mode" "kubernetes" "endpoints" (dict "style" "hostnames" "hosts" .Values.hosts) "tls" $tls "postgres" $postgres "keycloak" $keycloak "platform" $platform "kubernetes" (dict "namespace" .Release.Namespace) -}}
 {{- if .Values.network.httpsProxy }}{{ $_ := set $doc "network" (dict "httpsProxy" .Values.network.httpsProxy) }}{{ end -}}
 {{- if .Values.mobile.enabled }}{{ $_ := set $doc "mobile" (dict "enabled" true "redirectUri" .Values.mobile.redirectUri "postLogoutRedirectUri" .Values.mobile.postLogoutRedirectUri) }}{{ end -}}
+{{- $_ := set $doc "studio" (dict "storedCredentials" .Values.platform.studioStoredCredentials) -}}
 {{- $seal := .Values.platform.sealKeys -}}
 {{- $sealKeys := dict "issueNew" $seal.issueNew "retire" (include "libredb-platform.retiredKids" . | fromJsonArray) -}}
 {{- if $seal.activeKid }}{{ $_ := set $sealKeys "activeKid" (include "libredb-platform.kid" (dict "value" $seal.activeKid "name" "platform.sealKeys.activeKid")) }}{{ end -}}
@@ -129,6 +130,20 @@ holds the two to the same text.
 SELECT 'libredb-result envelope-uses ' || ((SELECT coalesce(jsonb_agg(jsonb_build_object('kid', e.kid, 'connectionId', e.connection_id::text, 'name', e.name) ORDER BY e.kid, e.name), '[]'::jsonb) FROM (SELECT connection_id, name, split_part(read_secret, '.', 2) AS kid FROM bridge.connections_v1 UNION SELECT connection_id, name, split_part(write_secret, '.', 2) FROM bridge.connections_v1 WHERE write_secret IS NOT NULL) e WHERE e.kid IN ({{ join ", " $quoted }})))::text;
 {{ end }}
 
+{{/*
+The installer's studioInstancesScript (installer/src/kubernetes/studio-upgrade.ts), which the bootstrap job's
+studio-instances init container runs as libredb_platform; installer/test/unit/kubernetes/chart.test.ts holds the two to
+the same text.
+*/}}
+{{- define "libredb-platform.studioInstancesSql" -}}
+SELECT to_regclass('bridge.studio_instance') IS NOT NULL AS has_bridge \gset
+\if :has_bridge
+SELECT 'libredb-result studio-instances ' || ((SELECT coalesce(jsonb_agg(jsonb_build_object('id', instance_id, 'version', studio_version) ORDER BY instance_id), '[]'::jsonb) FROM bridge.studio_instance WHERE last_seen_at > now() - interval '2 minutes'))::text;
+\else
+SELECT 'libredb-result studio-instances ' || ('[]'::jsonb)::text;
+\endif
+{{ end }}
+
 {{/* The installer's deleteCanaryScript for each retired kid, which the restart job runs once the release applied. */}}
 {{- define "libredb-platform.sealCanarySql" -}}
 {{- range (include "libredb-platform.retiredKids" . | fromJsonArray) -}}
@@ -139,6 +154,8 @@ DELETE FROM platform.seal_canary WHERE kid = '{{ . }}';
 {{/*
 An init container that runs one SQL file of the chart as libredb_platform over verified TLS, with the role's password
 from Secret libredb-platform-migrate-env in PGPASSWORD, never on a command line: dict "root" . "name" "file" "output".
+With "report" true it also runs before an installation exists or while its server is down, and writes which of the two
+it met to "output", for the job to decide on.
 */}}
 {{- define "libredb-platform.platformSqlContainer" -}}
 - name: {{ .name }}
@@ -149,16 +166,22 @@ from Secret libredb-platform-migrate-env in PGPASSWORD, never on a command line:
     - -c
     - |
       set -eu
+      {{- if .report }}
+      if [ -z "${DATABASE_URL:-}" ]; then echo no-installation > {{ .output }}; exit 0; fi
+      {{- end }}
       rest="${DATABASE_URL#postgresql://libredb_platform:}"
       export PGPASSWORD="${rest%%@*}"
       address="${rest#*@}"
       address="${address%%/*}"
-      conninfo="host=${address%:*} port=${address##*:} dbname=libredb user=libredb_platform sslmode=verify-full sslrootcert=/etc/libredb/ca/ca.crt connect_timeout=10"
+      conninfo="host=${address%:*} port=${address##*:} dbname=libredb user=libredb_platform sslmode=verify-full sslrootcert=/etc/libredb/ca/ca.crt connect_timeout={{ if .report }}3{{ else }}10{{ end }}"
       # A network policy controller such as k3s' kube-router may refuse a new pod's first connections until it holds
       # the pod's address, so the container waits up to 30 s for one; the script itself runs once, and its failure
       # is the job's.
       tries=0
       until psql "$conninfo" -X -q -A -t -c 'SELECT 1' >/dev/null 2>&1 || [ "$tries" -ge 30 ]; do tries=$((tries + 1)); sleep 1; done
+      {{- if .report }}
+      if [ "$tries" -ge 30 ] && ! psql "$conninfo" -X -q -A -t -c 'SELECT 1' >/dev/null; then echo unreachable > {{ .output }}; exit 0; fi
+      {{- end }}
       psql "$conninfo" -X -q -A -t -v ON_ERROR_STOP=1 -f {{ .file }}{{ with .output }} > {{ . }}{{ end }}
   env:
     - name: DATABASE_URL
@@ -166,6 +189,9 @@ from Secret libredb-platform-migrate-env in PGPASSWORD, never on a command line:
         secretKeyRef:
           name: libredb-platform-migrate-env
           key: DATABASE_URL
+          {{- if .report }}
+          optional: true
+          {{- end }}
   securityContext:
     {{- include "libredb-platform.containerSecurity" .root | nindent 4 }}
   resources:
@@ -299,6 +325,9 @@ reaches the cluster. The installer schema checks the rest in the bootstrap job.
 {{- end }}
 {{- if and .Values.platform.license.value (not (regexMatch "^ldl1\\.[0-9a-f]{16}\\.[A-Za-z0-9_-]+\\.[A-Za-z0-9_-]+$" (trim .Values.platform.license.value))) }}
 {{- fail "platform.license.value must hold the license token alone, one line of the form ldl1.<kid>.<payload>.<signature>" }}
+{{- end }}
+{{- if not (has .Values.platform.studioStoredCredentials (list "accept-v1" "reseal" "require-v2")) }}
+{{- fail (printf "platform.studioStoredCredentials must be accept-v1, reseal or require-v2, not %q" (toString .Values.platform.studioStoredCredentials)) }}
 {{- end }}
 {{- if not (has .Values.tls.mode (list "generated" "secrets")) }}
 {{- fail (printf "tls.mode must be generated or secrets, not %q" .Values.tls.mode) }}

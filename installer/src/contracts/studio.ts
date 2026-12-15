@@ -5,7 +5,7 @@ export type EnvRequirement = "always" | "oidc" | "governance" | "self-hosted" | 
 export type EnvProducer = "installer" | "config" | "default" | "operator";
 
 /** When the installer writes a variable. */
-export type EnvWriteCondition = "always" | "httpsProxy" | "keycloakAdminUrl" | "logoutHintVerified" | "mobileClient" | "volumeSize" | "authSecretPrevious";
+export type EnvWriteCondition = "always" | "httpsProxy" | "keycloakAdminUrl" | "logoutHintVerified" | "mobileClient" | "storedCredentialsReseal" | "storedCredentialsRequireV2" | "volumeSize" | "authSecretPrevious";
 
 export interface EnvDescriptor {
   /** When the app requires the variable. */
@@ -40,6 +40,8 @@ export const STUDIO_ENV_KEYS = [
   "STORAGE_POSTGRES_URL",
   "STORAGE_POSTGRES_SCHEMA",
   "STORAGE_ENCRYPTION_KEY",
+  "STORAGE_ENCRYPTION_RESEAL",
+  "STORAGE_ENCRYPTION_REQUIRE_V2",
   "GOVERNANCE_SOURCE",
   "GOVERNANCE_POSTGRES_URL",
   "GOVERNANCE_POSTGRES_SCHEMA",
@@ -199,6 +201,20 @@ export const STUDIO_ENV: Readonly<Record<StudioEnvKey, EnvDescriptor>> = {
     producer: "installer",
     value: "{{storageEncryptionKey}}",
     when: "always",
+  },
+  STORAGE_ENCRYPTION_RESEAL: {
+    required: "optional",
+    secret: false,
+    producer: "installer",
+    value: "true",
+    when: "storedCredentialsReseal",
+  },
+  STORAGE_ENCRYPTION_REQUIRE_V2: {
+    required: "optional",
+    secret: false,
+    producer: "installer",
+    value: "true",
+    when: "storedCredentialsRequireV2",
   },
   GOVERNANCE_SOURCE: {
     required: "governance",

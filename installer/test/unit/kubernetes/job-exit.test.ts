@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import { ConfigError } from "../../../src/config/schema";
-import { RefusedError } from "../../../src/kubernetes/bootstrap";
+import { RefusedError } from "../../../src/kubernetes/refused";
 import { UnsafeChangeError } from "../../../src/state/immutable";
 
 // The CLI module runs its job on import, so the exit code mapping is checked through a dynamic import guarded by an

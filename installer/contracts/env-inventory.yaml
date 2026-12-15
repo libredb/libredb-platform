@@ -147,6 +147,22 @@ variables:
     secret: true
     producer: installer
     value: "{{storageEncryptionKey}}"
+  # The two steps that retire version 1 of the credentials in Studio's store, one at a time: the first seals them again
+  # when Studio starts, and the second refuses version 1 from then on.
+  - name: STORAGE_ENCRYPTION_RESEAL
+    apps: [studio]
+    required: optional
+    secret: false
+    producer: installer
+    value: "true"
+    when: storedCredentialsReseal
+  - name: STORAGE_ENCRYPTION_REQUIRE_V2
+    apps: [studio]
+    required: optional
+    secret: false
+    producer: installer
+    value: "true"
+    when: storedCredentialsRequireV2
   - name: GOVERNANCE_SOURCE
     apps: [studio]
     required: governance

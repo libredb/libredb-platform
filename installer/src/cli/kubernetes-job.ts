@@ -74,6 +74,7 @@ async function main(command: string | undefined): Promise<void> {
       return;
     }
     const config = parseInstallation(readJson(`${CHART_CONFIG_DIR}/installation.json`));
+    if (config.mode !== "kubernetes") throw new Error(`${CHART_CONFIG_DIR}/installation.json has the mode ${config.mode}, not kubernetes`);
     if (typeof chart.studioSecretName !== "string" || chart.studioSecretName === "") {
       throw new Error(`${CHART_CONFIG_DIR}/chart.json names no studioSecretName`);
     }

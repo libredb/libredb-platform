@@ -18,7 +18,8 @@ import { computeDesired } from "../model/desired";
 import type { ReleaseManifest } from "../release/manifest";
 import type { InstallerState } from "../state/store";
 import { ExitCode } from "../cli/exit-codes";
-import { loadState, RefusedError, saveState, type KubernetesObjects } from "./bootstrap";
+import { loadState, saveState, type KubernetesObjects } from "./bootstrap";
+import { RefusedError } from "./refused";
 import { BOOTSTRAP_CLIENT, K8S_NAMES, KEYCLOAK_SERVICE, STORE_KEYS } from "./names";
 
 /** The in-cluster Admin API of a managed Keycloak: its Service on the HTTP port. */

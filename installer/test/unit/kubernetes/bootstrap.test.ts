@@ -40,6 +40,23 @@ async function bootstrap(objects: MemoryObjects, config = installation(), readFi
   return run.lines;
 }
 
+describe("Studio's stored credentials", () => {
+  test("studio.storedCredentials reaches Studio in its network Secret, and each step restarts Studio alone", async () => {
+    const objects = new MemoryObjects();
+    const at = async (storedCredentials?: string) => {
+      await bootstrap(objects, installation(storedCredentials === undefined ? {} : { studio: { storedCredentials } }));
+      const asked = pendingRestartsOf(objects.secret(K8S_NAMES.state))?.workloads.map((workload) => workload.name);
+      await runRestarts(objects, "1.0.0", () => new Date(), () => {});
+      const { STORAGE_ENCRYPTION_RESEAL: reseal, STORAGE_ENCRYPTION_REQUIRE_V2: required } = objects.secret(K8S_NAMES.studioNetworkEnv);
+      return { asked, reseal, required };
+    };
+    await at();
+    expect(await at("accept-v1")).toEqual({ asked: undefined, reseal: undefined, required: undefined });
+    expect(await at("reseal")).toEqual({ asked: ["libredb-studio"], reseal: "true", required: undefined });
+    expect(await at("require-v2")).toEqual({ asked: ["libredb-studio"], reseal: undefined, required: "true" });
+  });
+});
+
 describe("the bootstrap job with a managed PostgreSQL and Keycloak", () => {
   test("writes every Secret and ConfigMap the chart's workloads mount", async () => {
     const objects = new MemoryObjects();
