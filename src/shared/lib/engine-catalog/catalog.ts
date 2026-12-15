@@ -17,22 +17,41 @@ import generated from './catalog.generated.json'
 const CONTROL_KINDS = ['text', 'integer', 'checkbox', 'select', 'textarea', 'pem', 'secret'] as const
 const NOT_GOVERNABLE_REASONS = ['opensLocalFile', 'singleWriterFile', 'serverLevelUnscoped'] as const
 
-/** The value a key's control or rule compares another key with. */
+/** The value a key's control compares another key with. */
 const condition = z.strictObject({ field: z.string().min(1), equals: z.string() })
 
+/** An ECMAScript pattern as Studio compiles it, tested with `RegExp.prototype.test`, so it anchors itself. */
+const PatternSchema = z.strictObject({ pattern: z.string().min(1), flags: z.enum(['', 'u']) })
+
 /**
- * The checks Studio's admission runs on a key beyond its domain, the field rules its provider package declares.
- * Optional until the Studio build Platform vendors publishes them; every member is checked where it is present.
+ * The form an engine's open reads its host in: a bare host name or address, an endpoint URL of one of `schemes`, or a
+ * name of the engine's own that the first of `forms` whose pattern matches reads into the host its template writes.
+ */
+const HostFormSchema = z.discriminatedUnion('form', [
+  z.strictObject({ form: z.literal('bare') }),
+  z.strictObject({
+    form: z.literal('endpoint'),
+    schemes: z
+      .array(z.strictObject({ scheme: z.string().min(1), defaultPort: z.number().int().min(1).max(65535).optional() }))
+      .min(1),
+  }),
+  z.strictObject({ form: z.literal('reading'), forms: z.array(PatternSchema.extend({ host: z.string().min(1) })).min(1) }),
+])
+
+/**
+ * The checks Studio's admission runs on a key's value beyond its domain (GOVERNANCE.md, "Engine catalog"), each but
+ * `host` only while the key's control is shown. `required`: the value is set, `nonBlank` also meaning not only
+ * whitespace. `format`: a set value matches the pattern. `length`: a set value's length in UTF-16 code units lies in the
+ * range. `host`: a present host is one in the form its engine's open reads.
  */
 const KeyRulesSchema = z.strictObject({
-  /** The key must be set and not blank. */
-  required: z.boolean(),
-  /** The key must be set and not blank while `field` holds `equals`. */
-  requiredWhen: condition.optional(),
-  /** A value that is set must match the whole pattern, as a JavaScript RegExp of this source and these flags. */
-  pattern: z.strictObject({ source: z.string().min(1), flags: z.string().regex(/^[dgimsuvy]*$/) }).optional(),
-  minLength: z.number().int().nonnegative().optional(),
-  maxLength: z.number().int().positive().optional(),
+  required: z.enum(['nonEmpty', 'nonBlank']).optional(),
+  format: PatternSchema.optional(),
+  length: z
+    .strictObject({ min: z.number().int().nonnegative(), max: z.number().int().positive() })
+    .refine(({ min, max }) => min <= max, 'min must not exceed max')
+    .optional(),
+  host: HostFormSchema.optional(),
 })
 
 const ControlSchema = z.strictObject({
@@ -80,6 +99,7 @@ export type CredentialKey = z.infer<typeof CredentialKeySchema>
 export type FieldControl = z.infer<typeof ControlSchema>
 export type ValueDomain = z.infer<typeof DomainSchema>
 export type KeyRules = z.infer<typeof KeyRulesSchema>
+export type HostForm = z.infer<typeof HostFormSchema>
 
 /** Every engine of the pinned Studio build's bundled packages, governable or not, by id in code unit order. */
 export const ENGINE_CATALOG: readonly CatalogEntry[] = Object.freeze(z.array(CatalogEntrySchema).parse(generated))

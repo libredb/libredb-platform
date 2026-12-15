@@ -3,8 +3,7 @@
  * for each governable engine, the smallest definition and credential set Platform accepts and Studio's row admission
  * admits, with values inside each key's domain.
  */
-import type { CatalogEntry, ValueDomain } from '../../../src/shared/lib/engine-catalog/catalog'
-import { INTERIM_ENGINE_RULES } from '../../../src/features/connections/lib/interim-key-rules'
+import type { CatalogEntry, KeyRules, ValueDomain } from '../../../src/shared/lib/engine-catalog/catalog'
 
 export const PEM = '-----BEGIN CERTIFICATE-----\nMIIBszCCAVmgAwIBAgIUQ2E=\n-----END CERTIFICATE-----'
 export const KEY_PEM = '-----BEGIN PRIVATE KEY-----\nMIIBszCCAVmgAwIBAgIUQ2E=\n-----END PRIVATE KEY-----'
@@ -26,18 +25,27 @@ export function withPath(base: Values, keyPath: string, value: unknown): Values 
   return { ...base, [head]: withPath(nested, rest.join('.'), value) }
 }
 
-// A value inside the key's domain that every interim rule of the six engines accepts.
-export function sampleValue(keyPath: string, domain: ValueDomain | undefined, kind: string): unknown {
+// A value inside the key's domain that the rules the catalog publishes on it accept.
+export function sampleValue(keyPath: string, domain: ValueDomain | undefined, kind: string, rules?: KeyRules): unknown {
   if (domain?.type === 'boolean') return true
   if (domain?.type === 'integer') return domain.minimum + 1
   if (domain?.type === 'string' && domain.enum !== undefined) return domain.enum[0]
   if (kind === 'pem') return keyPath.toLowerCase().includes('key') ? KEY_PEM : PEM
+  if (rules?.host?.form === 'endpoint') {
+    const [{ scheme, defaultPort }] = rules.host.schemes
+    return `${scheme}://db.internal${defaultPort === undefined ? ':1' : ''}`
+  }
   if (keyPath === 'host') return 'db.internal'
   if (keyPath === 'database') return '0'
-  if (keyPath === 'authSource') return 'admin'
-  if (keyPath === 'serviceName') return 'ORCLPDB1'
-  return 'sample'
+  const { format } = rules ?? {}
+  if (format === undefined) return 'sample'
+  const sample = FORMATTED_SAMPLES.find((candidate) => new RegExp(format.pattern, format.flags).test(candidate))
+  if (sample === undefined) throw new Error(`No sample value matches the published format of ${keyPath}`)
+  return sample
 }
+
+// Values tried, in order, for a key whose published format refuses the plain sample.
+const FORMATTED_SAMPLES = ['sample', '5672', '/', 'sentinel-0:26379']
 
 // Whether the key is drawn under the engine's defaults alone.
 export function shownByDefault(entry: CatalogEntry, condition: { field: string; equals: string } | undefined): boolean {
@@ -46,24 +54,21 @@ export function shownByDefault(entry: CatalogEntry, condition: { field: string; 
   return controller?.control.default === condition.equals
 }
 
-// The smallest definition and credential set an engine accepts under its defaults: its required keys and nothing else,
-// a key required by the server-level field, by a rule the catalog publishes or by an interim rule of Platform.
+// The smallest definition and credential set an engine accepts under its defaults: the keys a row must carry, the
+// server-level field and each key whose published rules require it, where they are shown, and nothing else.
 export function minimalConnection(entry: CatalogEntry): { definition: Values; credential: Values } {
-  const interim = INTERIM_ENGINE_RULES[entry.id] ?? {}
-  const published = new Map(
-    [...entry.definition.map(({ path: key, rules }) => [key, rules] as const), ...entry.credentials.map(({ key, rules }) => [key, rules] as const)],
-  )
-  const required = (key: string) =>
-    key === entry.serverLevelField || (published.get(key) ?? interim[key])?.required === true
+  const required = (key: string, rules: KeyRules | undefined) => key === entry.serverLevelField || rules?.required !== undefined
   let definition: Values = {}
-  for (const { path: key, domain, control } of entry.definition) {
-    if (required(key) && shownByDefault(entry, control.shownWhen)) {
-      definition = withPath(definition, key, sampleValue(key, domain, control.kind))
+  for (const { path: key, domain, control, rules } of entry.definition) {
+    if (required(key, rules) && shownByDefault(entry, control.shownWhen)) {
+      definition = withPath(definition, key, sampleValue(key, domain, control.kind, rules))
     }
   }
   const credential: Values = {}
-  for (const { key, control } of entry.credentials) {
-    if (required(key) && shownByDefault(entry, control.shownWhen)) credential[key] = 'sample-secret'
+  for (const { key, control, rules } of entry.credentials) {
+    if (required(key, rules) && shownByDefault(entry, control.shownWhen)) {
+      credential[key] = control.kind === 'pem' ? sampleValue(key, undefined, control.kind) : 'sample-secret'
+    }
   }
   return { definition, credential }
 }

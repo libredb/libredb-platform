@@ -62,6 +62,11 @@ describe('the engine catalog', () => {
       { ...entry, definition: [{ ...entry.definition[0], control: { kind: 'radio', label: 'Host' } }] },
       { ...entry, definition: [{ ...entry.definition[0], domain: { type: 'number' } }] },
       { ...entry, credentials: [{ key: 'password', control: { kind: 'secret' } }] },
+      { ...entry, credentials: [{ key: 'password', control: { kind: 'secret', label: 'Password' }, rules: { required: true } }] },
+      { ...entry, definition: [{ ...entry.definition[0], rules: { format: { pattern: '^a$', flags: 'g' } } }] },
+      { ...entry, definition: [{ ...entry.definition[0], rules: { length: { min: 5, max: 4 } } }] },
+      { ...entry, definition: [{ ...entry.definition[0], rules: { host: { form: 'url' } } }] },
+      { ...entry, definition: [{ ...entry.definition[0], rules: { host: { form: 'endpoint', schemes: [] } } }] },
     ]
     for (const candidate of outside) {
       expect(CatalogEntrySchema.safeParse(candidate).success, JSON.stringify(candidate).slice(0, 200)).toBe(false)
@@ -143,6 +148,26 @@ describe('the invariants Platform builds its connection form on', () => {
       expect(mode.domain, entry.id).toEqual({ type: 'string', enum: entry.tlsModes })
       expect(keys, entry.id).toEqual(expect.arrayContaining(['sslClientCert', 'sslClientKey']))
     }
+  })
+
+  it('every published pattern compiles with its flags, and only a host carries a host rule', () => {
+    let rules = 0
+    for (const entry of governable) {
+      for (const { name, rules: keyRules } of [
+        ...entry.definition.map(({ path: key, rules: published }) => ({ name: key, rules: published })),
+        ...entry.credentials.map(({ key, rules: published }) => ({ name: key, rules: published })),
+      ]) {
+        if (keyRules === undefined) continue
+        rules += 1
+        expect(Object.keys(keyRules).length, `${entry.id} ${name}`).toBeGreaterThan(0)
+        if (keyRules.format !== undefined) expect(() => new RegExp(keyRules.format!.pattern, keyRules.format!.flags)).not.toThrow()
+        if (keyRules.host?.form === 'reading') {
+          for (const form of keyRules.host.forms) expect(() => new RegExp(form.pattern, form.flags)).not.toThrow()
+        }
+        expect([entry.id, name, keyRules.host !== undefined && name !== 'host']).toEqual([entry.id, name, false])
+      }
+    }
+    expect(rules).toBeGreaterThan(39)
   })
 
   it('a dotted path nests one level, below a prefix that is never a key itself', () => {

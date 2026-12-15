@@ -3,8 +3,8 @@
  * confirmation the admin must give for the read credential. An engine without an entry shows none, and the
  * confirmation stays required for it.
  *
- * This is data keyed by engine id, never a branch in code; with the interim key rules it is the only place a Platform
- * source names an engine. The guidance moves into the provider packages later, on demand.
+ * This is data keyed by engine id, never a branch in code, and the only place a Platform source names an engine. The
+ * guidance moves into the provider packages later, on demand.
  */
 
 /** Statements and notes on a least-privilege principal of one engine. */

@@ -15,7 +15,6 @@ import {
   withPath,
   type Values,
 } from '../../../../tests/fixtures/governance/engine-samples'
-import { INTERIM_ENGINE_RULES, INTERIM_PATH_RULES } from './interim-key-rules'
 
 // Studio's contract manifest, vendored by scripts/vendor-studio-governance.mjs.
 const MANIFEST_FILE = path.resolve(__dirname, '../../../../tests/fixtures/governance/contract-v1.json')
@@ -102,9 +101,9 @@ describe('the engines Platform offers', () => {
     for (const entry of governable) {
       const spec = engineSpec(entry.id)
       const base = minimal(entry).definition
-      for (const { path: key, domain, control } of entry.definition) {
+      for (const { path: key, domain, control, rules } of entry.definition) {
         if (!shownByDefault(entry, control.shownWhen)) continue
-        const good = withPath(base, key, sampleValue(key, domain, control.kind))
+        const good = withPath(base, key, sampleValue(key, domain, control.kind, rules))
         const parsed = spec.definition.safeParse(good)
         expect(parsed.success, `${entry.id} ${key} ${JSON.stringify(parsed.error?.issues)}`).toBe(true)
         expect(admitted(entry, parsed.data as Values), `${entry.id} ${key}`).toBe(true)
@@ -226,7 +225,9 @@ describe('the engines Platform offers', () => {
     // Snowflake reads the private key under key pair sign-in, its default, and the password under a token.
     const snowflake = engineSpec('snowflake')
     expect(snowflake.credentialIssues({ host: 'acme' }, { user: 'u', privateKey: KEY_PEM })).toEqual([])
+    // Under key pair sign-in the private key is required and the password not read.
     expect(snowflake.credentialIssues({ host: 'acme' }, { user: 'u', password: 'token' }).map((issue) => issue.path)).toEqual([
+      ['privateKey'],
       ['password'],
     ])
     expect(snowflake.credentialIssues({ host: 'acme', authMethod: 'pat' }, { user: 'u', password: 'token' })).toEqual([])
@@ -245,53 +246,89 @@ describe('the engines Platform offers', () => {
     }
   })
 
-  it('the interim rules keep the checks of the six hand-written engines that Studio does not publish yet', () => {
-    // A host carries nothing that could change the URL Studio builds from it.
-    for (const entry of governable.filter((candidate) => candidate.definition.some(({ path: key }) => key === 'host'))) {
+  it("each engine's host is held to the form its open reads, as Studio's admission holds it", () => {
+    const hosts = governable.filter((candidate) => candidate.definition.some(({ path: key }) => key === 'host'))
+    expect(hosts.length).toBe(39)
+    for (const entry of hosts) {
       const spec = engineSpec(entry.id)
-      for (const host of ['db.internal:5432', 'user@db.internal', 'db.internal/other', 'db.internal?x=1', 'a#b', 'a,b', 'a b']) {
-        const definition = withPath(minimal(entry).definition, 'host', host)
+      const form = entry.definition.find(({ path: key }) => key === 'host')!.rules!.host!
+      const scheme = form.form === 'endpoint' ? `${form.schemes[0].scheme}://` : ''
+      const smuggled = ['user@db.internal', 'db.internal?x=1', 'db.internal#a', 'a,b', 'a b', 'db.internal\tx']
+      for (const host of form.form === 'endpoint' ? smuggled : [...smuggled, 'db.internal:5432', 'db.internal/other']) {
+        const definition = withPath(minimal(entry).definition, 'host', `${scheme}${host}`)
         expect(issuePaths(spec.definition.safeParse(definition)), `${entry.id} ${host}`).toEqual(['host'])
       }
     }
-    expect(issuePaths(engineSpec('mysql').definition.safeParse({ host: 'db.internal' }))).toEqual(['database'])
-    expect(issuePaths(engineSpec('mssql').definition.safeParse({ host: 'db.internal' }))).toEqual(['database'])
-    expect(issuePaths(engineSpec('oracle').definition.safeParse({ host: 'db.internal' }))).toEqual(['serviceName'])
-    expect(issuePaths(engineSpec('oracle').definition.safeParse({ host: 'db.internal', serviceName: 'ORCL/PDB' }))).toEqual([
-      'serviceName',
-    ])
-    expect(issuePaths(engineSpec('mssql').definition.safeParse({ host: 'h', database: 'd', instanceName: '1bad' }))).toEqual([
-      'instanceName',
-    ])
-    expect(issuePaths(engineSpec('mongodb').definition.safeParse({ host: 'h', database: 'a/b' }))).toEqual(['database'])
-    expect(issuePaths(engineSpec('redis').definition.safeParse({ host: 'h', database: 'zero' }))).toEqual(['database'])
-    expect(issuePaths(engineSpec('postgres').definition.safeParse({ database: 'orders' }))).toEqual(['host'])
-    expect(issuePaths(engineSpec('redis').credential.safeParse({ password: 'secret' }))).toEqual(['user'])
-    expect(issuePaths(engineSpec('mysql').credential.safeParse({ user: 'reader' }))).toEqual(['password'])
+    // A bare host may be an IPv6 address or end in one slash, which the open leaves off.
+    for (const host of ['::1', '[fd00::7]', 'db.internal/', '10.0.0.7']) {
+      expect(engineSpec('postgres').definition.safeParse({ host, database: 'orders' }).success, host).toBe(true)
+    }
+    // OPC UA's host is an endpoint URL, and Snowflake's an account name or its URL.
+    const opcua = engineSpec('opcua').definition
+    expect(opcua.safeParse({ host: 'opc.tcp://plc.internal:4840/line-1' }).success).toBe(true)
+    expect(opcua.safeParse({ host: 'opc.tcp://plc.internal' }).success).toBe(true)
+    expect(issuePaths(opcua.safeParse({ host: 'plc.internal' }))).toEqual(['host'])
+    const snowflake = engineSpec('snowflake').definition
+    for (const host of ['myorg-myacct', 'https://myorg-myacct.snowflakecomputing.com', 'xy12345.eu-central-1.snowflakecomputing.com']) {
+      expect(snowflake.safeParse({ host, role: 'ANALYST' }).success, host).toBe(true)
+    }
+    expect(issuePaths(snowflake.safeParse({ host: 'https://app.snowflake.com', role: 'ANALYST' }))).toEqual(['host'])
   })
 
-  it('an interim rule names only a key of its engine, and goes once Studio publishes a rule for the same key', () => {
-    for (const [engine, rules] of Object.entries(INTERIM_ENGINE_RULES)) {
-      expect(isEngineId(engine), engine).toBe(true)
-      const entry = engineSpec(engine).entry
-      for (const key of Object.keys(rules)) {
-        const declared = [...entry.definition.map(({ path: own, rules: published }) => [own, published] as const),
-          ...entry.credentials.map(({ key: own, rules: published }) => [own, published] as const)].find(([own]) => own === key)
-        expect(declared, `${engine} ${key}`).toBeDefined()
-        expect(declared![1], `Studio publishes a rule for ${engine} ${key}: remove the interim one`).toBeUndefined()
-      }
+  it('a key the catalog requires is required while it is shown, and a secret one may not be only whitespace', () => {
+    expect(issuePaths(engineSpec('spark').definition.safeParse({}))).toEqual(['host'])
+    expect(issuePaths(engineSpec('snowflake').definition.safeParse({ host: 'acme' }))).toEqual(['role'])
+    expect(issuePaths(engineSpec('rabbitmq').credential.safeParse({ user: 'reader' }))).toEqual(['password'])
+    expect(issuePaths(engineSpec('rabbitmq').credential.safeParse({ user: 'reader', password: '   ' }))).toEqual(['password'])
+    expect(engineSpec('rabbitmq').credential.safeParse({ user: 'reader', password: ' secret ' }).data).toEqual({
+      user: 'reader',
+      password: ' secret ',
+    })
+    expect(issuePaths(engineSpec('databend').credential.safeParse({}))).toEqual(['user'])
+    const redis = engineSpec('redis').definition
+    expect(issuePaths(redis.safeParse({ topology: 'sentinel', sentinelNodes: 'sentinel-0:26379' }))).toEqual(['masterName'])
+    expect(issuePaths(redis.safeParse({ topology: 'sentinel', masterName: 'mymaster', sentinelNodes: 'sentinel-0' }))).toEqual([
+      'sentinelNodes',
+    ])
+  })
+
+  it("a published format and length range are checked as Studio's admission checks them", () => {
+    expect(issuePaths(engineSpec('kubernetes').definition.safeParse({ host: 'k8s.internal', database: 'Default' }))).toEqual([
+      'database',
+    ])
+    expect(issuePaths(engineSpec('rabbitmq').definition.safeParse({ host: 'mq.internal', amqpPort: '65536' }))).toEqual([
+      'amqpPort',
+    ])
+    expect(engineSpec('rabbitmq').definition.safeParse({ host: 'mq.internal', amqpPort: '5672', apiPath: '/mq' }).success).toBe(true)
+    const s3 = engineSpec('s3').credential
+    expect(issuePaths(s3.safeParse({ user: 'ab' }))).toEqual(['user'])
+    expect(s3.safeParse({ user: 'abc' }).success).toBe(true)
+    expect(issuePaths(s3.safeParse({ user: 'a=bc' }))).toEqual(['user'])
+  })
+
+  it("drops every check of the six hand-written engines that Studio's admission does not make", () => {
+    // Studio admits each of these rows: no published rule, no seed check of the engine's package refuses them.
+    const admittedNow: [string, Values][] = [
+      ['postgres', { database: 'orders' }],
+      ['mysql', { host: 'db.internal' }],
+      ['mssql', { host: 'db.internal', instanceName: '1bad' }],
+      ['oracle', { host: 'db.internal' }],
+      ['oracle', { host: 'db.internal', serviceName: 'ORCL/PDB' }],
+      ['mongodb', { host: 'h', database: 'a/b' }],
+      ['redis', { host: 'h', database: 'zero' }],
+    ]
+    for (const [engine, definition] of admittedNow) {
+      const parsed = engineSpec(engine).definition.safeParse(definition)
+      expect(parsed.success, `${engine} ${JSON.stringify(definition)}`).toBe(true)
     }
-    for (const key of Object.keys(INTERIM_PATH_RULES)) {
-      for (const entry of governable) {
-        const declared = entry.definition.find(({ path: own }) => own === key)
-        expect(declared?.rules, `Studio publishes a rule for ${entry.id} ${key}: remove the interim one`).toBeUndefined()
-      }
+    for (const engine of ['postgres', 'mysql', 'mssql', 'oracle', 'mongodb', 'redis']) {
+      expect(engineSpec(engine).credential.safeParse({}).success, engine).toBe(true)
     }
   })
 })
 
 describe('the rules a catalog entry publishes', () => {
-  // A planted engine, as a Studio build that publishes field rules would list it.
+  // A planted engine, as a Studio build would publish it.
   const planted: CatalogEntry = {
     id: 'acme',
     displayName: 'Acme',
@@ -309,47 +346,68 @@ describe('the rules a catalog entry publishes', () => {
         path: 'warehouse',
         domain: { type: 'string' },
         control: { kind: 'text', label: 'Warehouse' },
-        rules: { required: true, pattern: { source: '^[a-z]+$', flags: 'i' }, minLength: 2, maxLength: 5 },
+        rules: { required: 'nonEmpty', format: { pattern: '^[A-Za-z]+$', flags: '' }, length: { min: 2, max: 5 } },
       },
       {
         path: 'region',
         domain: { type: 'string' },
-        control: { kind: 'text', label: 'Region' },
-        rules: { required: false, requiredWhen: { field: 'mode', equals: 'b' } },
+        control: { kind: 'text', label: 'Region', shownWhen: { field: 'mode', equals: 'b' } },
+        rules: { required: 'nonEmpty' },
+      },
+      {
+        path: 'label',
+        domain: { type: 'string' },
+        control: { kind: 'text', label: 'Label' },
+        rules: { format: { pattern: '\\p{L}', flags: 'u' }, length: { min: 2, max: 3 } },
       },
       { path: 'skipObjectScan', domain: { type: 'boolean' }, control: { kind: 'checkbox', label: 'Skip object scan' } },
     ],
     credentials: [
-      { key: 'user', control: { kind: 'text', label: 'User' }, rules: { required: true } },
+      { key: 'user', control: { kind: 'text', label: 'User' }, rules: { required: 'nonEmpty' } },
       {
         key: 'password',
-        control: { kind: 'secret', label: 'Token' },
-        rules: { required: false, requiredWhen: { field: 'mode', equals: 'b' } },
+        control: { kind: 'secret', label: 'Token', shownWhen: { field: 'mode', equals: 'b' } },
+        rules: { required: 'nonBlank' },
       },
     ],
   }
   const spec = buildEngineSpec(planted)
 
-  it('a required key, a pattern matched whole with its flags, and a length range', () => {
+  it('a required key, a format and a length range', () => {
     expect(spec.definition.safeParse({ warehouse: 'Main' }).success).toBe(true)
     // A definition value is trimmed before the rules read it, as before the catalog.
-    expect(spec.definition.safeParse({ warehouse: ' main ' }).data).toEqual({ warehouse: 'main' })
+    expect(spec.definition.safeParse({ warehouse: ' Main ' }).data).toEqual({ warehouse: 'Main' })
     expect(issuePaths(spec.definition.safeParse({}))).toEqual(['warehouse'])
     for (const warehouse of ['m', 'mainly', 'ma1n', 'main-']) {
       expect(issuePaths(spec.definition.safeParse({ warehouse })), warehouse).toEqual(['warehouse'])
     }
   })
 
-  it('a key required while another holds a value', () => {
+  it('a format matches anywhere unless it anchors itself, under its flags, and a length counts UTF-16 code units', () => {
+    // One letter anywhere passes the unanchored `\p{L}`; a letter outside the BMP is two code units long.
+    for (const label of ['1a2', 'é1', '\u{10400}']) {
+      expect(spec.definition.safeParse({ warehouse: 'main', label }).success, label).toBe(true)
+    }
+    for (const label of ['123', 'a', '\u{10400}\u{10400}']) {
+      expect(issuePaths(spec.definition.safeParse({ warehouse: 'main', label })), label).toEqual(['label'])
+    }
+  })
+
+  it('a key shown under another value is required only while it is shown, and refused while it is hidden', () => {
     expect(spec.definition.safeParse({ warehouse: 'main', mode: 'a' }).success).toBe(true)
     expect(issuePaths(spec.definition.safeParse({ warehouse: 'main', mode: 'b' }))).toEqual(['region'])
     expect(spec.definition.safeParse({ warehouse: 'main', mode: 'b', region: 'eu' }).success).toBe(true)
+    expect(issuePaths(spec.definition.safeParse({ warehouse: 'main', region: 'eu' }))).toEqual(['region'])
 
     expect(issuePaths(spec.credential.safeParse({}))).toEqual(['user'])
     expect(spec.credentialIssues({ warehouse: 'main' }, { user: 'u' })).toEqual([])
     expect(spec.credentialIssues({ warehouse: 'main', mode: 'b' }, { user: 'u' })).toEqual([
       { path: ['password'], message: 'Token is required' },
     ])
+    expect(spec.credential.safeParse({ user: 'u', password: ' \t ' }).error?.issues).toEqual([
+      expect.objectContaining({ path: ['password'], message: 'Token is required' }),
+    ])
+    expect(spec.credentialIssues({ warehouse: 'main', mode: 'b' }, { user: 'u', password: 'token' })).toEqual([])
   })
 })
 

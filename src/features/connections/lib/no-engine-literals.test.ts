@@ -6,12 +6,11 @@ import { ENGINE_CATALOG } from '@/shared/lib/engine-catalog/catalog'
 
 // Platform holds no per-engine knowledge in code: what an engine takes comes from the engine catalog of the pinned
 // Studio build, so a branch on an engine id would hold back an engine the catalog serves. Only data keyed by engine id
-// names one: the least-privilege guidance and the interim key rules, each with the reason in its own docblock.
+// names one: the least-privilege guidance, with the reason in its docblock.
 
 const SRC = path.resolve(__dirname, '../../../')
 const KEYED_BY_ENGINE = new Set([
   path.join(SRC, 'features/connections/lib/least-privilege-guidance.ts'),
-  path.join(SRC, 'features/connections/lib/interim-key-rules.ts'),
 ])
 // Files whose literals equal an engine id without being per-engine behaviour, each with its reason.
 const NOT_ENGINE_BEHAVIOUR: Readonly<Record<string, string>> = {

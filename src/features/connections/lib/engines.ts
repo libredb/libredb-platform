@@ -9,7 +9,8 @@
  * field is required, so it is never SERVER_LEVEL_NOT_ALLOWED. A credential set holds only the engine's credential keys,
  * which the sealer admits for that engine. A key the catalog draws only under another key's value is refused while that
  * value does not hold, the controlling key read as its default when absent, because the engine never reads it then.
- * The rules a catalog key publishes are checked, and so are the interim rules of interim-key-rules.ts.
+ * The rules a catalog key publishes are checked as Studio's admission checks them: each but the host rule only while the
+ * key is shown, the host rule (host-rule.ts) whenever a host is present.
  *
  * Nothing here runs only on the server, so the connection form validates with the same schemas.
  */
@@ -20,11 +21,12 @@ import {
   isGovernableEngineId,
   type CatalogEntry,
   type FieldControl,
+  type HostForm,
   type KeyRules,
   type ValueDomain,
 } from '@/shared/lib/engine-catalog/catalog'
 import type { CredentialSet } from '@/shared/lib/sealing/lsb1'
-import { INTERIM_ENGINE_RULES, INTERIM_PATH_RULES } from './interim-key-rules'
+import { hostRuleAccepts } from './host-rule'
 import { LEAST_PRIVILEGE_GUIDANCE, type LeastPrivilegeGuidance } from './least-privilege-guidance'
 
 export type { LeastPrivilegeGuidance }
@@ -90,37 +92,48 @@ const MAX_CHARACTERS: Readonly<Record<FieldControl['kind'], number>> = {
 
 const PEM = /^-----BEGIN [A-Z0-9 ]+-----[\s\S]*-----END [A-Z0-9 ]+-----\s*$/
 
-/** The rules of a key: the published ones where the catalog has them, otherwise the interim ones of Platform. */
-function rulesOf(entry: CatalogEntry, key: string, published: KeyRules | undefined, definitionKey: boolean): KeyRules {
-  const interim: Partial<KeyRules> = {
-    ...(definitionKey ? INTERIM_PATH_RULES[key] : undefined),
-    ...INTERIM_ENGINE_RULES[entry.id]?.[key],
-  }
-  const rules: KeyRules = published ?? { ...interim, required: interim.required ?? false }
-  return key === entry.serverLevelField ? { ...rules, required: true } : rules
+/** The rules of a key as published, the server-level field required whether or not its rules say so. */
+function rulesOf(entry: CatalogEntry, key: string, published: KeyRules | undefined): KeyRules {
+  const rules = published ?? {}
+  return key === entry.serverLevelField ? { ...rules, required: rules.required ?? 'nonEmpty' } : rules
 }
 
-function characters(value: string): number {
-  return Array.from(value).length
+/** What a host must be, by the form its engine's open reads it in. */
+function hostRefusal(label: string, form: HostForm): string {
+  switch (form.form) {
+    case 'bare':
+      return `${label} must be a host name or an IP address, with no user, port, path or options`
+    case 'endpoint':
+      return `${label} must be a URL such as ${form.schemes[0].scheme}://host:port, with no user, query or fragment`
+    case 'reading':
+      return `${label} does not name a host Studio reads`
+  }
 }
 
 /** The schema of a text value: trimmed for a definition, exact for a credential, then checked by its rules. */
 function textSchema(control: FieldControl, rules: KeyRules, required: boolean, trim: boolean): z.ZodType<string> {
   const { label } = control
   const text = z.string({ error: (issue) => (issue.input === undefined ? `${label} is required` : `${label} must be text`) })
-  const max = rules.maxLength ?? MAX_CHARACTERS[control.kind]
-  let schema = (trim ? text.trim() : text).min(1, required ? `${label} is required` : `${label} must not be blank`)
-  schema = schema.refine((value) => characters(value) <= max, `${label} must be at most ${max} characters`)
-  if (rules.minLength !== undefined) {
-    const min = rules.minLength
-    schema = schema.refine((value) => characters(value) >= min, `${label} must be at least ${min} characters`)
-  }
+  const max = MAX_CHARACTERS[control.kind]
+  let schema = (trim ? text.trim() : text)
+    .min(1, required ? `${label} is required` : `${label} must not be blank`)
+    .max(max, `${label} must be at most ${max} characters`)
+  if (rules.required === 'nonBlank') schema = schema.refine((value) => value.trim() !== '', `${label} is required`)
   if (control.kind === 'pem') schema = schema.regex(PEM, `${label} must be PEM`)
-  if (rules.pattern !== undefined) {
-    // A pattern matches the whole value; the stateful flags would make a second test start where the first ended.
-    const pattern = new RegExp(`^(?:${rules.pattern.source})$`, rules.pattern.flags.replace(/[gy]/g, ''))
+  const { format, length, host } = rules
+  if (format !== undefined) {
+    // Tested as Studio tests it, so the pattern matches anywhere unless it anchors itself.
+    const pattern = new RegExp(format.pattern, format.flags)
     schema = schema.refine((value) => pattern.test(value), `${label} does not have a form Studio accepts`)
   }
+  if (length !== undefined) {
+    // String length counts UTF-16 code units, as Studio counts them.
+    schema = schema.refine(
+      (value) => value.length >= length.min && value.length <= length.max,
+      `${label} must be from ${length.min} to ${length.max} characters`,
+    )
+  }
+  if (host !== undefined) schema = schema.refine((value) => hostRuleAccepts(host, value), hostRefusal(label, host))
   return schema
 }
 
@@ -208,17 +221,17 @@ function conditionalIssues(
       }
       continue
     }
-    const required =
-      (rules.required && control.shownWhen !== undefined) ||
-      (rules.requiredWhen !== undefined && holds(entry, definition, rules.requiredWhen))
-    if (required && !present) issues.push({ path, message: `${control.label} is required` })
+    // A required key the shape cannot require, because it is required only while it is shown.
+    if (rules.required !== undefined && control.shownWhen !== undefined && !present) {
+      issues.push({ path, message: `${control.label} is required` })
+    }
   }
   return issues
 }
 
 /** Whether the object's own shape requires the key: required always, under no condition. */
 function requiredByShape(control: FieldControl, rules: KeyRules): boolean {
-  return rules.required && control.shownWhen === undefined
+  return rules.required !== undefined && control.shownWhen === undefined
 }
 
 /** Builds the schemas and form keys of one catalog entry. engineSpec builds each governable engine's once. */
@@ -228,7 +241,7 @@ export function buildEngineSpec(entry: CatalogEntry): EngineSpec {
   const top: Record<string, z.ZodType> = {}
   const nested: Record<string, Record<string, z.ZodType>> = {}
   for (const { path, domain, control, rules: published } of entry.definition) {
-    const rules = rulesOf(entry, path, published, true)
+    const rules = rulesOf(entry, path, published)
     const [head, ...rest] = path.split('.')
     const required = rest.length === 0 ? requiredByShape(control, rules) : NESTED_REQUIRED[head] === rest.join('.')
     const schema = valueSchema(domain, control, rules, required)
@@ -250,7 +263,7 @@ export function buildEngineSpec(entry: CatalogEntry): EngineSpec {
   const credentialShape: Record<string, z.ZodType> = {}
   for (const { key, control, rules: published } of entry.credentials) {
     if (NOT_OFFERED_CREDENTIAL_KEYS.has(key)) continue
-    const rules = rulesOf(entry, key, published, false)
+    const rules = rulesOf(entry, key, published)
     const required = requiredByShape(control, rules)
     const schema = textSchema(control, rules, required, false)
     credentialShape[key] = required ? schema : schema.exactOptional()
