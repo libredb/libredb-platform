@@ -34,12 +34,17 @@ The set holds every secret of the installation, so store it like the secrets the
    docker compose -p libredb -f /opt/libredb/compose.yaml stop platform studio keycloak
    ```
 
-2. Put back the secret store of the set, then each database as it was; the archive recreates every object with its owner and its privileges:
+2. Put back the secret store of the set, then each database as it was.
+   The schemas of database `libredb` are dropped first, because a release that ran after the backup may have added tables the archive does not name, and `pg_restore` cannot drop a schema that still holds them.
+   The archive recreates every object with its owner and its privileges:
 
    ```sh
    (
    set -eu
+   test -s "$BACKUP/libredb.dump"
+   test -s "$BACKUP/keycloak.dump"
    tar -C /opt/libredb -xzf "$BACKUP/secrets.tgz"
+   docker exec libredb-postgres-1 sh -c 'PGPASSWORD="$POSTGRES_PASSWORD" psql -X -q -v ON_ERROR_STOP=1 -U postgres -d libredb -c "SET client_min_messages = warning" -c "DROP SCHEMA IF EXISTS platform, bridge, studio CASCADE"'
    for db in libredb keycloak; do
      docker exec -i libredb-postgres-1 sh -c 'PGPASSWORD="$POSTGRES_PASSWORD" pg_restore -U postgres --clean --if-exists --exit-on-error -d "$1"' sh "$db" < "$BACKUP/$db.dump"
    done

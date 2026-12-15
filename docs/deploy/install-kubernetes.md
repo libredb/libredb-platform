@@ -157,18 +157,27 @@ To restore a set into a new namespace or a new cluster:
    ```
 
 2. Install the chart with the same values and license as before; it provisions empty databases with the restored role passwords and starts every component.
-3. Stop the apps and Keycloak, which leaves PostgreSQL running, and put back each database; the archive recreates every object with its owner and its privileges:
+3. Stop the apps and Keycloak, which leaves PostgreSQL running, and put back each database.
+   The schemas of database `libredb` are dropped first, because the installed release may have tables the archive does not name, and `pg_restore` cannot drop a schema that still holds them.
+   The archive recreates every object with its owner and its privileges:
 
    ```sh
+   (
+   set -eu
+   test -s "$BACKUP/libredb.dump"
+   test -s "$BACKUP/keycloak.dump"
    kubectl -n libredb scale deployment libredb-platform libredb-studio keycloak --replicas=0
    kubectl -n libredb wait --for=delete pod -l 'app.kubernetes.io/component in (platform,keycloak)' --timeout=180s
    kubectl -n libredb wait --for=delete pod -l app.kubernetes.io/name=studio --timeout=180s
+   kubectl -n libredb exec libredb-postgres-0 -- sh -c \
+     'PGPASSWORD="$POSTGRES_PASSWORD" psql -X -q -v ON_ERROR_STOP=1 -h 127.0.0.1 -U postgres -d libredb -c "SET client_min_messages = warning" -c "DROP SCHEMA IF EXISTS platform, bridge, studio CASCADE"'
    for db in libredb keycloak; do
      kubectl -n libredb exec -i libredb-postgres-0 -- sh -c \
        'PGPASSWORD="$POSTGRES_PASSWORD" pg_restore -h 127.0.0.1 -U postgres --clean --if-exists --exit-on-error -d "$1"' sh "$db" \
        < "$BACKUP/$db.dump"
    done
    kubectl -n libredb scale deployment libredb-platform libredb-studio keycloak --replicas=1
+   )
    ```
 
 4. Review what the restore undid: every grant and revocation made after the backup point is gone, so a user whose access was withdrawn since then has it again; withdraw it again in Platform.
@@ -241,6 +250,8 @@ The upgrade that turns it on or off restarts both apps.
 Turning it off removes the four variables and leaves `libredb-mobile` in the realm, where an administrator deletes it in the console.
 
 ## Upgrade
+
+From 1.3.1 to 1.4.0, follow [Upgrade from 1.3.1 to 1.4.0](upgrade-1.4.md): Studio must be stopped before that upgrade, which the bootstrap job refuses otherwise, and `--atomic` must not be used for it.
 
 ```sh
 helm upgrade libredb charts/libredb-platform -n libredb -f libredb-values.yaml \

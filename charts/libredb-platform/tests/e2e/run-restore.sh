@@ -81,6 +81,8 @@ install_chart >/dev/null
 kubectl -n "$namespace" scale deployment libredb-platform libredb-studio keycloak --replicas=0 >/dev/null
 kubectl -n "$namespace" wait --for=delete pod -l 'app.kubernetes.io/component in (platform,keycloak)' --timeout=180s >/dev/null
 kubectl -n "$namespace" wait --for=delete pod -l app.kubernetes.io/name=studio --timeout=180s >/dev/null
+kubectl -n "$namespace" exec libredb-postgres-0 -- sh -c \
+  'PGPASSWORD="$POSTGRES_PASSWORD" psql -X -q -v ON_ERROR_STOP=1 -h 127.0.0.1 -U postgres -d libredb -c "SET client_min_messages = warning" -c "DROP SCHEMA IF EXISTS platform, bridge, studio CASCADE"'
 for db in "${databases[@]}"; do
   kubectl -n "$namespace" exec -i libredb-postgres-0 -- sh -c \
     'PGPASSWORD="$POSTGRES_PASSWORD" pg_restore -h 127.0.0.1 -U postgres --clean --if-exists --exit-on-error -d "$1"' sh "$db" \
