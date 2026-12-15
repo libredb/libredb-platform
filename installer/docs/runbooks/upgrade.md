@@ -2,7 +2,7 @@
 
 A later LibreDB release comes as a new installer binary, whose release manifest pins the images of that release by digest.
 The upgrade runs that binary's `apply` against the installation: it pulls the new images, runs Platform's migration job, recreates every service whose image or settings changed, and replaces the installed copy `/opt/libredb/bin/libredb-installer`.
-Downgrade and rollback are not supported: no command returns an installation to an earlier release, and the installer of an earlier release must never run against an installation that a later one applied.
+Downgrade and rollback are not supported: no command returns an installation to an earlier release, and the installer of an earlier release must never run against an installation that a later one applied, except to restore the backup set it belongs to.
 A failed upgrade is fixed forward with the new installer.
 The only way back is the backup set of step 1, restored with the release that took it.
 
@@ -17,7 +17,7 @@ Request the license before the maintenance window as [Request a license](../../.
 
 ## 1. Back up
 
-Take a backup set as [restore.md](restore.md#back-up) describes, and keep a copy of the license file and of the configuration with it.
+Take a backup set as [restore.md](restore.md#back-up) describes, and keep a copy of the license file, of the configuration and of the installed `/opt/libredb/bin/libredb-installer` with it.
 The set recovers the data of the installation after a failure that `apply` cannot repair.
 
 ## 2. Download and verify the new installer
@@ -66,4 +66,4 @@ docker compose -p libredb -f /opt/libredb/compose.yaml ps
 ```
 
 Expected: the installed copy prints the new release, `verify` exits 0 because no check failed, and every service runs and is healthy.
-From now on run `/opt/libredb/bin/libredb-installer`, which the yearly certificate renewal runs too, and delete the binaries of earlier releases, so that none of them runs against the installation again.
+From now on run `/opt/libredb/bin/libredb-installer`, which the yearly certificate renewal runs too, and delete every other binary of an earlier release except the one in the backup set, which runs only to restore that set.

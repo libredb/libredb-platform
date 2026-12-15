@@ -11,7 +11,7 @@ One setting drives the steps, `studio.storedCredentials` of the installer's conf
 
 | Value | Effect |
 | --- | --- |
-| `accept-v1` | The default: Studio reads version 1 and version 2, and writes version 2 |
+| `accept-v1` | The default: Studio reads version 1 and version 2, and writes version 2; once a re-seal is recorded, it refuses version 1 here too |
 | `reseal` | Studio starts with `STORAGE_ENCRYPTION_RESEAL=true`: it copies its tables to `<table>_pre_reseal_<time>`, seals every version 1 value as version 2, and records that version 1 is retired |
 | `require-v2` | Studio starts with `STORAGE_ENCRYPTION_REQUIRE_V2=true`: it refuses version 1, and does not start on a store that records no re-seal |
 
@@ -22,7 +22,7 @@ On Kubernetes, replace each `apply` with the `helm upgrade` of [the guide](../..
 
 ## 1. Back up
 
-Take a backup set as [restore.md](restore.md#back-up) describes.
+Take a backup set as [restore.md](restore.md#back-up) describes, or on Kubernetes with the commands of [Back up and restore](../../../docs/deploy/install-kubernetes.md#back-up-and-restore).
 The re-seal does not change the way back to release 1.3.1, which is its own backup set in either case.
 
 ## 2. Seal the values again
@@ -53,14 +53,16 @@ Then read the record of the re-seal:
 docker exec libredb-postgres-1 sh -c 'PGPASSWORD="$POSTGRES_PASSWORD" psql -X -A -t -U postgres -d libredb -c "SELECT value FROM studio.storage_meta WHERE key = '"'credential_envelope'"'"'
 ```
 
-On Kubernetes:
+On Kubernetes, once the rollout is done:
 
 ```sh
+kubectl -n libredb rollout status deployment libredb-studio --timeout=300s
 kubectl -n libredb exec libredb-postgres-0 -- sh -c 'PGPASSWORD="$POSTGRES_PASSWORD" psql -X -A -t -h 127.0.0.1 -U postgres -d libredb -c "SELECT value FROM studio.storage_meta WHERE key = '"'credential_envelope'"'"'
 ```
 
 Expected: `v2`.
-When a value does not open with `STORAGE_ENCRYPTION_KEY`, Studio refuses to start, names it in its log and changes nothing; set `accept-v1` and apply to run Studio again, then repair or remove that value first.
+Studio refuses to start, names the value in its log and changes nothing in two cases: a version 1 value does not open with `STORAGE_ENCRYPTION_KEY`, or it belongs to a connection whose engine this Studio does not serve, because its provider package is missing.
+Set `accept-v1` and apply to run Studio again, then repair or remove that value, or add the provider package, and repeat this step.
 
 ## 3. Require version 2
 

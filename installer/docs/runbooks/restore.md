@@ -1,9 +1,9 @@
 # Backup and restore of a Docker install
 
 This release of the installer has no scheduled backups and no `restore` command, so a Docker install with a managed PostgreSQL is backed up and restored by hand with the commands below.
-A backup is one set: the secret store and a `pg_dump -Fc` of the databases `libredb` and `keycloak`, taken together.
+A backup is one set: the secret store, a `pg_dump -Fc` of the databases `libredb` and `keycloak`, and the support attachments in the volume `libredb_platform-uploads`, taken together.
 The secret store must come from the same set as the databases, because it holds the role passwords, the client secrets and every seal key ever issued, retired ones included, and the databases hold envelopes sealed to those keys.
-With an external PostgreSQL, the site backs up its server, and this runbook covers only the secret store.
+With an external PostgreSQL, the site backs up its server, and this runbook covers the secret store and the attachments.
 
 Run every command as root on the install host.
 `LIBREDB_CONFIG` names the configuration file you apply, for example `/root/libredb.yaml`, and `BACKUP` names the directory of one backup set.
@@ -19,6 +19,7 @@ tar -C /opt/libredb -czf "$BACKUP/secrets.tgz" secrets
 for db in libredb keycloak; do
   docker exec libredb-postgres-1 sh -c 'PGPASSWORD="$POSTGRES_PASSWORD" pg_dump -U postgres -Fc -d "$1"' sh "$db" > "$BACKUP/$db.dump"
 done
+docker exec libredb-platform-1 tar -C /app/uploads -czf - . > "$BACKUP/uploads.tgz"
 echo "$BACKUP"
 )
 ```
@@ -35,16 +36,18 @@ The set holds every secret of the installation, so store it like the secrets the
    ```
 
 2. Put back the secret store of the set, then each database as it was.
-   The schemas of database `libredb` are dropped first, because a release that ran after the backup may have added tables the archive does not name, and `pg_restore` cannot drop a schema that still holds them.
-   The archive recreates every object with its owner and its privileges:
+   The command first reads both archives to their end, so a damaged one stops it before anything is dropped.
+   It then drops the schemas of database `libredb`, because a later release may have tables the archive does not name, and prints what went with them.
+   An object of your own that reads those schemas, such as a view over `bridge.query_events_v1`, goes too: the archive brings it back as it was at the backup, and one made after that you create again:
 
    ```sh
    (
    set -eu
-   test -s "$BACKUP/libredb.dump"
-   test -s "$BACKUP/keycloak.dump"
+   for db in libredb keycloak; do
+     docker exec -i libredb-postgres-1 pg_restore -f /dev/null < "$BACKUP/$db.dump"
+   done
    tar -C /opt/libredb -xzf "$BACKUP/secrets.tgz"
-   docker exec libredb-postgres-1 sh -c 'PGPASSWORD="$POSTGRES_PASSWORD" psql -X -q -v ON_ERROR_STOP=1 -U postgres -d libredb -c "SET client_min_messages = warning" -c "DROP SCHEMA IF EXISTS platform, bridge, studio CASCADE"'
+   docker exec libredb-postgres-1 sh -c 'PGPASSWORD="$POSTGRES_PASSWORD" psql -X -q -v ON_ERROR_STOP=1 -U postgres -d libredb -c "DROP SCHEMA IF EXISTS platform, bridge, studio CASCADE"'
    for db in libredb keycloak; do
      docker exec -i libredb-postgres-1 sh -c 'PGPASSWORD="$POSTGRES_PASSWORD" pg_restore -U postgres --clean --if-exists --exit-on-error -d "$1"' sh "$db" < "$BACKUP/$db.dump"
    done
@@ -57,7 +60,13 @@ The set holds every secret of the installation, so store it like the secrets the
    /opt/libredb/bin/libredb-installer apply -c "$LIBREDB_CONFIG" --yes
    ```
 
-4. Review what the restore undid: every grant and revocation made after the backup point is gone, so a user whose access was withdrawn since then has it again.
+4. Put back the support attachments; a set taken before release 1.4.0 may have no `uploads.tgz`:
+
+   ```sh
+   docker exec -i libredb-platform-1 tar -C /app/uploads --no-overwrite-dir -xzf - < "$BACKUP/uploads.tgz"
+   ```
+
+5. Review what the restore undid: every grant and revocation made after the backup point is gone, so a user whose access was withdrawn since then has it again.
    Withdraw it again with the statements of [break-glass.md](break-glass.md), and end the sessions that predate the restore by rotating Studio's `JWT_SECRET` and Platform's `AUTH_SECRET` without a previous value ([secret-rotation.md](secret-rotation.md)).
 
 ## A database copy older than a seal key retirement

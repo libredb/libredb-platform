@@ -124,10 +124,10 @@ Then open `http://127.0.0.1:18080/admin/libredb/console/`, the admin URL a Docke
 ## Back up and restore
 
 The chart has no scheduled backups, so an installation with a managed PostgreSQL is backed up and restored by hand.
-A backup is one set, taken together: the Secrets `libredb-secrets` (the seal keys, which open every database credential Platform stores, the role passwords and the client secrets), `libredb-tls` (the internal CA) and `libredb-installer-state`, and a `pg_dump -Fc` of the databases `libredb` and `keycloak`.
+A backup is one set, taken together: the installation's Secrets `libredb-secrets` (the seal keys, which open every database credential Platform stores, the role passwords and the client secrets), `libredb-tls` (the internal CA) and `libredb-installer-state`, the Secrets you made in the namespace, such as the license, the Keycloak credentials, the certificates and the image pull secrets that your values name, a `pg_dump -Fc` of the databases `libredb` and `keycloak`, and the support attachments in the volume `libredb-platform-uploads`.
 The Secrets must come from the same set as the databases, because the databases hold envelopes sealed to those keys.
 Take the first set on day one; the set holds every secret of the installation, so store it like the secrets themselves.
-With an external PostgreSQL, the site backs up its server, and the set is the three Secrets.
+With an external PostgreSQL, the site backs up its server, and the set is the Secrets and the attachments: leave out the loop over the databases.
 
 ```sh
 (
@@ -135,10 +135,13 @@ set -eu
 BACKUP="libredb-backup-$(date -u +%Y%m%dT%H%M%SZ)"
 mkdir -m 0700 "$BACKUP"
 kubectl -n libredb get secret libredb-secrets libredb-tls libredb-installer-state -o yaml > "$BACKUP/secrets.yaml"
+kubectl -n libredb get secret -l '!install.libredb.org/installation' \
+  --field-selector 'type!=helm.sh/release.v1,type!=kubernetes.io/service-account-token' -o yaml > "$BACKUP/site-secrets.yaml"
 for db in libredb keycloak; do
   kubectl -n libredb exec libredb-postgres-0 -- sh -c \
     'PGPASSWORD="$POSTGRES_PASSWORD" pg_dump -h 127.0.0.1 -U postgres -Fc -d "$1"' sh "$db" > "$BACKUP/$db.dump"
 done
+kubectl -n libredb exec deploy/libredb-platform -- tar -C /app/uploads -czf - . > "$BACKUP/uploads.tgz"
 echo "$BACKUP"
 )
 ```
@@ -149,38 +152,47 @@ Deleting the namespace deletes them for good, and then only a backup set brings 
 To restore a set into a new namespace or a new cluster:
 
 1. Create the namespace under the same name: `secrets.yaml` names it, and `kubectl create` refuses it in another one.
-   Put back the Secrets before the install, so the bootstrap job reuses them instead of generating new ones:
+   Put back the Secrets before the install, so the bootstrap job reuses them instead of generating new ones; a set taken before release 1.4.0 may have no `site-secrets.yaml`, and then you create your own Secrets again:
 
    ```sh
    kubectl create namespace libredb
-   kubectl -n libredb create -f "$BACKUP/secrets.yaml"
+   kubectl -n libredb create -f "$BACKUP/secrets.yaml" -f "$BACKUP/site-secrets.yaml"
    ```
 
 2. Install the chart with the same values and license as before; it provisions empty databases with the restored role passwords and starts every component.
 3. Stop the apps and Keycloak, which leaves PostgreSQL running, and put back each database.
-   The schemas of database `libredb` are dropped first, because the installed release may have tables the archive does not name, and `pg_restore` cannot drop a schema that still holds them.
-   The archive recreates every object with its owner and its privileges:
+   The command first reads both archives to their end, so a damaged one stops it before anything is dropped.
+   It then drops the schemas of database `libredb`, because a later release may have tables the archive does not name, and prints what went with them.
+   An object of your own that reads those schemas, such as a view over `bridge.query_events_v1`, goes too: the archive brings it back as it was at the backup, and one made after that you create again:
 
    ```sh
    (
    set -eu
-   test -s "$BACKUP/libredb.dump"
-   test -s "$BACKUP/keycloak.dump"
+   for db in libredb keycloak; do
+     kubectl -n libredb exec -i libredb-postgres-0 -- pg_restore -f /dev/null < "$BACKUP/$db.dump"
+   done
    kubectl -n libredb scale deployment libredb-platform libredb-studio keycloak --replicas=0
    kubectl -n libredb wait --for=delete pod -l 'app.kubernetes.io/component in (platform,keycloak)' --timeout=180s
    kubectl -n libredb wait --for=delete pod -l app.kubernetes.io/name=studio --timeout=180s
    kubectl -n libredb exec libredb-postgres-0 -- sh -c \
-     'PGPASSWORD="$POSTGRES_PASSWORD" psql -X -q -v ON_ERROR_STOP=1 -h 127.0.0.1 -U postgres -d libredb -c "SET client_min_messages = warning" -c "DROP SCHEMA IF EXISTS platform, bridge, studio CASCADE"'
+     'PGPASSWORD="$POSTGRES_PASSWORD" psql -X -q -v ON_ERROR_STOP=1 -h 127.0.0.1 -U postgres -d libredb -c "DROP SCHEMA IF EXISTS platform, bridge, studio CASCADE"'
    for db in libredb keycloak; do
      kubectl -n libredb exec -i libredb-postgres-0 -- sh -c \
        'PGPASSWORD="$POSTGRES_PASSWORD" pg_restore -h 127.0.0.1 -U postgres --clean --if-exists --exit-on-error -d "$1"' sh "$db" \
        < "$BACKUP/$db.dump"
    done
-   kubectl -n libredb scale deployment libredb-platform libredb-studio keycloak --replicas=1
    )
    ```
 
-4. Review what the restore undid: every grant and revocation made after the backup point is gone, so a user whose access was withdrawn since then has it again; withdraw it again in Platform.
+4. Run `helm upgrade` with the same chart and values as in step 2, as [Upgrade](#upgrade) shows: it migrates the restored database to the chart's release and starts every component again.
+   With `studio.autoscaling.enabled` the chart sets no replica count, so start Studio yourself: `kubectl -n libredb scale deployment libredb-studio --replicas=1`.
+5. Put back the support attachments:
+
+   ```sh
+   kubectl -n libredb exec -i deploy/libredb-platform -- tar -C /app/uploads --no-overwrite-dir -xzf - < "$BACKUP/uploads.tgz"
+   ```
+
+6. Review what the restore undid: every grant and revocation made after the backup point is gone, so a user whose access was withdrawn since then has it again; withdraw it again in Platform.
 
 The [Docker runbook](../../installer/docs/runbooks/restore.md#a-database-copy-older-than-a-seal-key-retirement) covers a database copy older than a seal key retirement, which applies here alike.
 

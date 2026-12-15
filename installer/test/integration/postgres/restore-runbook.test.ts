@@ -3,7 +3,7 @@
 // to its schema, which the archive of the backup does not name. docker and kubectl are shims that reach the test's
 // server. It publishes no port. LIBREDB_IT_PREFIX names the container (default libredb-it-restore).
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
-import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, truncateSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { embeddedRelease } from "../../../src/cli/release";
@@ -19,7 +19,7 @@ const shims = join(scratch, "bin");
 const backup = join(scratch, "backup");
 const docker = Bun.which("docker") ?? "docker";
 
-function run(command: readonly string[], options: { stdin?: string; env?: Record<string, string> } = {}) {
+function run(command: readonly string[], options: { stdin?: string | Buffer; env?: Record<string, string> } = {}) {
   const result = Bun.spawnSync([...command], {
     stdin: options.stdin === undefined ? "ignore" : Buffer.from(options.stdin),
     env: { ...process.env, ...options.env },
@@ -74,7 +74,8 @@ afterAll(() => {
 });
 
 describe.each(["installer/docs/runbooks/restore.md", "docs/deploy/install-kubernetes.md"])("the restore of %s", (guide) => {
-  test("brings back the backup of a release whose successor added tables to Studio's schema", () => {
+  /** Creates both databases as the release of the backup left them and takes the dumps. */
+  function backUp() {
     for (const db of ["libredb", "keycloak"]) sql("postgres", `DROP DATABASE IF EXISTS ${db};\nCREATE DATABASE ${db};`);
     sql(
       "libredb",
@@ -83,6 +84,7 @@ describe.each(["installer/docs/runbooks/restore.md", "docs/deploy/install-kubern
        GRANT USAGE ON SCHEMA bridge TO libredb_platform;
        CREATE TABLE platform.users (name text PRIMARY KEY); INSERT INTO platform.users VALUES ('before');
        CREATE VIEW bridge.users_v1 AS SELECT name FROM platform.users; GRANT SELECT ON bridge.users_v1 TO libredb_platform;
+       CREATE VIEW public.site_view AS SELECT name FROM bridge.users_v1;
        CREATE TABLE studio.user_storage (data text); ALTER TABLE studio.user_storage OWNER TO libredb_studio; INSERT INTO studio.user_storage VALUES ('v1');`,
     );
     sql("keycloak", "CREATE TABLE realm (name text); INSERT INTO realm VALUES ('libredb');");
@@ -90,17 +92,42 @@ describe.each(["installer/docs/runbooks/restore.md", "docs/deploy/install-kubern
       const dumped = Bun.spawnSync([docker, "exec", SERVER, "pg_dump", "-U", "postgres", "-Fc", "-d", db]);
       writeFileSync(join(backup, `${db}.dump`), dumped.stdout);
     }
+  }
+
+  const restore = () => run(["bash", "-c", `set -eu\n${restoreBlock(guide)}`], { env: { PATH: `${shims}:${process.env.PATH}`, BACKUP: backup } });
+
+  test.each(["libredb", "keycloak"])("changes nothing when the dump of %s is cut off", (db) => {
+    backUp();
+    const path = join(backup, `${db}.dump`);
+    // The table of contents at the front stays whole, so only reading the data shows the damage.
+    truncateSync(path, statSync(path).size - 20);
+    expect(run([docker, "exec", "-i", SERVER, "pg_restore", "--list"], { stdin: readFileSync(path) }).code).toBe(0);
+    sql("libredb", "INSERT INTO platform.users VALUES ('after');");
+    const result = restore();
+    expect(result.code).not.toBe(0);
+    expect(result.stderr).toContain("pg_restore: error: could not read from input file: end of file");
+    expect(sql("libredb", "SELECT string_agg(name, ' ') FROM platform.users;")).toBe("before after");
+    expect(sql("keycloak", "SELECT name FROM realm;")).toBe("libredb");
+  }, 120_000);
+
+  test("brings back the backup of a release whose successor added tables to Studio's schema, and names what it drops", () => {
+    backUp();
     // What the later release did since: new tables, a rewritten value and a row the backup does not hold.
     sql(
       "libredb",
       `CREATE TABLE studio.storage_meta (key text); ALTER TABLE studio.storage_meta OWNER TO libredb_studio; INSERT INTO studio.storage_meta VALUES ('credential_envelope');
        CREATE TABLE studio.user_storage_pre_reseal_1 AS TABLE studio.user_storage;
        CREATE TABLE platform.later (name text REFERENCES platform.users);
-       UPDATE studio.user_storage SET data = 'v2'; INSERT INTO platform.users VALUES ('after');`,
+       UPDATE studio.user_storage SET data = 'v2'; INSERT INTO platform.users VALUES ('after');
+       CREATE VIEW public.site_report AS SELECT name FROM bridge.users_v1;`,
     );
 
-    const result = run(["bash", "-c", `set -eu\n${restoreBlock(guide)}`], { env: { PATH: `${shims}:${process.env.PATH}`, BACKUP: backup } });
-    expect(result).toMatchObject({ code: 0, stderr: "" });
+    const result = restore();
+    expect(result).toMatchObject({ code: 0 });
+    // An object of the site's own that reads the schemas goes with them, so the restore names it; the archive holds the
+    // one that existed at the backup.
+    expect(result.stderr).toContain("drop cascades to view site_report");
+    expect(sql("libredb", "SELECT to_regclass('public.site_report') IS NULL; SELECT count(*) FROM public.site_view;")).toBe("t\n1");
 
     const tables = SCHEMAS.map((schema) => `'${schema}'`).join(", ");
     expect(sql("libredb", `SELECT string_agg(schemaname || '.' || tablename, ' ' ORDER BY schemaname, tablename) FROM (SELECT schemaname, tablename FROM pg_tables WHERE schemaname IN (${tables})) t;`)).toBe(
