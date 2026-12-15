@@ -94,18 +94,20 @@ Then run `helm upgrade` as [Upgrade](install-kubernetes.md#upgrade) shows, witho
 The reason is Studio's own store: Kubernetes starts the new pod before it stops the old one, and a Studio 1.x that reads a credential Studio 2.x stored drops it, and deletes it for good with its next save.
 So the upgrade's bootstrap job refuses to go on while an instance of Studio 1.x reported within the last 2 minutes, which is what the `sleep` waits out.
 `helm upgrade` then fails before it changes anything, the old release keeps running, and `kubectl -n libredb logs job/libredb-bootstrap` names the instance, its version and the command that stops it.
-`--atomic` would bring Studio 1.x back after a failure, on a store that Studio 2.x may have written.
+The check is a safety net and not a replacement for the stop: a Studio that started within the last half minute may not have reported yet.
+The upgrade starts Studio again with the replicas of your values; until it succeeds, Studio stays stopped.
+`--atomic`, or `helm rollback` after a failed upgrade, would bring Studio 1.x back on a store that Studio 2.x may have written, with the same loss; fix the cause and run the upgrade again instead.
 
 ## 4. Check
 
 Run the checks of the guide you followed.
-Studio's admin Overview page lists the connections Studio skips with the reason, and so does the database, through the same commands as in step 2:
+Within a minute, Studio's admin Overview page lists the connections Studio skips with the reason, and so does the database, through the same commands as in step 2:
 
 ```sql
 SELECT instance_id, studio_version, skipped FROM bridge.studio_instance WHERE last_seen_at > now() - interval '2 minutes';
 ```
 
-Seal the credentials in Studio's store in the new form when you no longer plan to go back to 1.3.1; until then Studio logs a warning at each start.
+Seal the credentials in Studio's store in the new form when you no longer plan to go back to 1.3.1; until then Studio logs a warning after each start, when it first reads that store.
 [Studio's stored credentials](../../installer/docs/runbooks/studio-stored-credentials.md) describes the steps.
 
 ## Go back to 1.3.1

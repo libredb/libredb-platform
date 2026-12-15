@@ -2,6 +2,8 @@
 // old one, and a Studio 1.x that reads a credential 2.x stored drops it and deletes it with its next save. So the
 // chart's bootstrap hook, which runs before the release changes any Deployment, refuses an upgrade to Studio 2.x while
 // an instance of 1.x still reports, and names the command that stops it. It stops nothing itself.
+// It cannot see an instance that has not reported yet: a Studio whose first heartbeat fails, as a new pod's may before
+// the cluster's network policies admit it, reports 30 seconds later.
 // The chart's studio-instances init container reads the heartbeats of bridge.studio_instance as libredb_platform and
 // writes what it found to STUDIO_INSTANCES_FILE. Docker mode needs no such check: its one Studio container has a fixed
 // name, so Compose stops the old one before it starts the new one.
