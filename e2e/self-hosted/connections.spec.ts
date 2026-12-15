@@ -53,18 +53,18 @@ test.describe('Connections in self-hosted mode', () => {
 
     await page.getByLabel('Name', { exact: true }).fill(name)
     await page.getByLabel('Engine', { exact: true }).selectOption('postgres')
-    await page.getByLabel('Host', { exact: true }).fill('db.internal')
+    await page.getByLabel('Host & Instance', { exact: true }).fill('db.internal')
     await page.getByLabel('Port', { exact: true }).fill('5432')
-    await page.getByLabel('Database', { exact: true }).fill('orders')
+    await page.getByLabel('Database Name', { exact: true }).fill('orders')
     await expect(page.getByTestId('least-privilege-sql')).toContainText('GRANT SELECT ON ALL TABLES IN SCHEMA')
 
     const read = page.getByRole('group', { name: 'Read credential' })
-    await read.getByLabel('User', { exact: true }).fill('libredb_read')
+    await read.getByLabel('Username', { exact: true }).fill('libredb_read')
     await read.getByLabel('Password', { exact: true }).fill(readPassword)
 
     await page.getByLabel('Write credential', { exact: true }).selectOption('set')
     const write = page.getByRole('group', { name: 'New write credential' })
-    await write.getByLabel('User', { exact: true }).fill('libredb_write')
+    await write.getByLabel('Username', { exact: true }).fill('libredb_write')
     await write.getByLabel('Password', { exact: true }).fill(writePassword)
 
     const create = page.getByRole('button', { name: 'Create connection' })
@@ -96,7 +96,7 @@ test.describe('Connections in self-hosted mode', () => {
 
     // The edit form shows the definition and never a credential.
     await row.getByText(name).click()
-    await expect(page.getByLabel('Host', { exact: true })).toHaveValue('db.internal')
+    await expect(page.getByLabel('Host & Instance', { exact: true })).toHaveValue('db.internal')
     await expect(page.getByRole('group', { name: 'Read credential' }).getByLabel('Password', { exact: true })).toHaveValue('')
     const detail = await page.content()
     for (const secret of [readPassword, writePassword, 'lsb1.']) expect(detail).not.toContain(secret)

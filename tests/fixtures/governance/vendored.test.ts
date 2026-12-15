@@ -14,6 +14,8 @@ const VENDORED = ['GOVERNANCE.md', 'contract-v1.json', 'lsb1-vectors.json']
 const STUDIO_PATHS = ['docs/GOVERNANCE.md', 'tests/fixtures/governance/contract-v1.json', 'tests/fixtures/governance/lsb1-vectors.json']
 const SCRIPT = path.join(DIR, '..', '..', '..', 'scripts', 'vendor-studio-governance.mjs')
 // A Studio release tag such as 1.2.3 or v1.2.3, or git:<sha> for a build from a Studio commit before the release is cut.
+// The engine catalog the script writes for the app, which reads no file under tests/.
+const CATALOG_PATH = path.join('src', 'shared', 'lib', 'engine-catalog', 'catalog.generated.json')
 const STUDIO_TAG_LINE = /^(v?\d+\.\d+\.\d+(-[0-9A-Za-z.-]+)?|git:[0-9a-f]{40})\n$/
 
 function read(name: string): string {
@@ -27,6 +29,8 @@ interface VendorRun {
   fetched: string[]
   /** What the script wrote into tests/fixtures/governance/, by file name. */
   written: Record<string, string>
+  /** The engine catalog the script wrote for the app, or null when it wrote none. */
+  catalog: string | null
 }
 
 /**
@@ -39,6 +43,7 @@ function vendorInSandbox(argument: string, published: Record<string, string>): V
   try {
     const script = path.join(root, 'scripts', 'vendor-studio-governance.mjs')
     const target = path.join(root, 'tests', 'fixtures', 'governance')
+    const catalog = path.join(root, CATALOG_PATH)
     const fetchLog = path.join(root, 'fetched.log')
     const stub = path.join(root, 'fetch-stub.mjs')
     mkdirSync(path.dirname(script))
@@ -63,6 +68,7 @@ function vendorInSandbox(argument: string, published: Record<string, string>): V
       stderr: run.stderr,
       fetched: existsSync(fetchLog) ? readFileSync(fetchLog, 'utf8').trimEnd().split('\n') : [],
       written: Object.fromEntries(readdirSync(target).map(name => [name, readFileSync(path.join(target, name), 'utf8')])),
+      catalog: existsSync(catalog) ? readFileSync(catalog, 'utf8') : null,
     }
   } finally {
     rmSync(root, { recursive: true, force: true })
@@ -92,9 +98,10 @@ describe('vendored Studio governance contract', () => {
     // Studio tags its releases with bare semver, such as 0.18.3.
     for (const tag of ['1.0.0', '1.1.0-rc.1', 'v1.0.0']) {
       const urls = STUDIO_PATHS.map(file => `https://raw.githubusercontent.com/libredb/libredb-studio/refs/tags/${tag}/${file}`)
+      const engines = [{ id: 'acme', displayName: `Acme ${tag}`, governable: true }]
       const contents = [
         `# Governance of Studio ${tag}\n`,
-        `${JSON.stringify({ contractVersion: 1, conformanceFiles: STUDIO_PATHS })}\n`,
+        `${JSON.stringify({ contractVersion: 1, conformanceFiles: STUDIO_PATHS, engines })}\n`,
         `${JSON.stringify({ format: 'lsb1', tag })}\n`,
       ]
       const run = vendorInSandbox(tag, Object.fromEntries(urls.map((url, index) => [url, contents[index]])))
@@ -102,6 +109,7 @@ describe('vendored Studio governance contract', () => {
       expect(run.fetched, tag).toEqual(urls)
       expect(run.written.STUDIO_TAG, tag).toBe(`${tag}\n`)
       expect(run.written.STUDIO_TAG, tag).toMatch(STUDIO_TAG_LINE)
+      expect(run.catalog, tag).toBe(`${JSON.stringify(engines, null, 2)}\n`)
       for (const [index, name] of VENDORED.entries()) {
         expect(run.written[name], `${tag} ${name}`).toBe(contents[index])
         const digest = createHash('sha256').update(contents[index]).digest('hex')
@@ -116,8 +124,27 @@ describe('vendored Studio governance contract', () => {
       expect(run.status, argument).toBe(1)
       expect(run.stderr, argument).toContain(`"${argument}" is neither a release tag X.Y.Z or vX.Y.Z nor git:<ref>.`)
       expect(run.stderr, argument).toContain('Usage: node scripts/vendor-studio-governance.mjs <X.Y.Z | vX.Y.Z | git:<ref>>')
-      expect({ fetched: run.fetched, written: run.written }, argument).toEqual({ fetched: [], written: {} })
+      expect({ fetched: run.fetched, written: run.written, catalog: run.catalog }, argument).toEqual({
+        fetched: [],
+        written: {},
+        catalog: null,
+      })
     }
+  })
+
+  it('scripts/vendor-studio-governance.mjs refuses a release whose manifest has no engine catalog, before it writes anything', () => {
+    const tag = '1.0.0'
+    const urls = STUDIO_PATHS.map(file => `https://raw.githubusercontent.com/libredb/libredb-studio/refs/tags/${tag}/${file}`)
+    const contents = ['# Governance\n', `${JSON.stringify({ contractVersion: 1, conformanceFiles: STUDIO_PATHS })}\n`, '{}\n']
+    const run = vendorInSandbox(tag, Object.fromEntries(urls.map((url, index) => [url, contents[index]])))
+    expect(run.status).toBe(1)
+    expect(run.stderr).toContain(`Studio ${tag} publishes no engine catalog`)
+    expect({ written: run.written, catalog: run.catalog }).toEqual({ written: {}, catalog: null })
+  })
+
+  it('the app engine catalog is the vendored manifest\'s engines section, as the script writes it', () => {
+    const generated = readFileSync(path.join(DIR, '..', '..', '..', CATALOG_PATH), 'utf8')
+    expect(generated).toBe(`${JSON.stringify(contract().engines, null, 2)}\n`)
   })
 
   it('contract-v1.json declares contract version 1', () => {

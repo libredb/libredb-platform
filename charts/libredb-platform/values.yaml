@@ -228,13 +228,13 @@ studio:
   fullnameOverride: libredb-studio
   image:
     repository: ghcr.io/libredb/libredb-studio
-    tag: "2.1.0@sha256:88f6e4d2f5745207dc11adcda20d1b589be4743225216c1ac273e69e5051ae3f"
+    tag: "2.2.0@sha256:16304b9f04f15b36c7bc5000903dd83b639bd9a2c8e62d82cd554d84483b3f1b"
   authProvider: oidc
   governance:
     enabled: true
     postgresSchema: bridge
-    # -- The engines Platform offers, as the installer writes them: Studio admits no engine while this is empty.
-    allowedEngines: postgres,mysql,mssql,oracle,mongodb,redis
+    # -- The engines Platform offers, the governable engines of the pinned Studio's catalog, as the installer writes them: Studio admits no engine while this is empty.
+    allowedEngines: bigquery,cassandra,clickhouse,couchbase,databend,db2,druid,elasticsearch,etcd,firebird,firestore,influxdb,influxdb3,kafka,kubernetes,libsql,milvus,modbus,mongodb,mqtt,mssql,mtconnect,mysql,neo4j,netconf,opcua,opensearch,oracle,oxia,postgres,prometheus,qdrant,rabbitmq,redis,s3,snmp,snowflake,spark,sparkplug,trino,weaviate
   secrets:
     # -- Written by the bootstrap job; keep this name.
     existingSecret: libredb-studio-env

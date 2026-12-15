@@ -2,7 +2,7 @@
 
 import { useState, useTransition } from 'react'
 import { useRouter } from 'next/navigation'
-import { z } from 'zod'
+import type { z } from 'zod'
 import { toast } from 'sonner'
 import { Button } from '@/shared/components/ui/button'
 import { Input } from '@/shared/components/ui/input'
@@ -18,16 +18,28 @@ import {
   parseEngineFields,
   updateDatabaseConnectionSchema,
 } from '../lib/database-connection.schema'
-import { ENGINE_IDS, ENGINES, isEngineId, type ConnectionDefinition, type EngineId } from '../lib/engines'
+import {
+  ENGINE_IDS,
+  engineDisplayName,
+  engineSpec,
+  isEngineId,
+  keyShown,
+  nestedGate,
+  type ConnectionDefinition,
+  type EngineSpec,
+  type FormKey,
+} from '../lib/engines'
 
 /**
- * The connection form. It renders the fields of the chosen engine from the engine's schemas in engines.ts,
- * so it offers only the definition keys and values that Studio's definition allowlist admits, and it
- * validates with the schemas the actions use.
+ * The connection form. It draws the fields of the chosen engine from its entry in the engine catalog of the pinned
+ * Studio build, through the keys engines.ts builds from it, so it offers only the definition keys, values and
+ * credential keys Studio admits for that engine, each with the catalog's label and control, and it validates with the
+ * schemas the actions use. A key the engine reads only under another key's value is drawn only then.
  *
  * It never receives a credential, so no credential input is ever prefilled. On an edit, empty credential inputs keep
  * the stored credentials, and a changed engine or definition asks for them again. Sending a read credential
- * needs the admin to confirm that it can only read, under the engine's least-privilege statements.
+ * needs the admin to confirm that it can only read, under the engine's least-privilege statements where Platform has
+ * them.
  */
 
 /** What the edit form takes of a connection: never a credential or an envelope. */
@@ -42,134 +54,65 @@ export interface ConnectionFormConnection {
   hasWriteCredential: boolean
 }
 
-const DEFINITION_LABELS: Readonly<Record<string, string>> = {
-  host: 'Host',
-  port: 'Port',
-  database: 'Database',
-  serviceName: 'Service name',
-  instanceName: 'Instance name',
-  authSource: 'Authentication database',
-  skipObjectScan: 'Skip the object scan',
-}
-
-const SSL_LABELS: Readonly<Record<string, string>> = {
-  caCert: 'CA certificate',
-  rejectUnauthorized: 'Reject unauthorized certificates',
-}
-
-const CREDENTIAL_LABELS: Readonly<Record<string, string>> = {
-  user: 'User',
-  password: 'Password',
-  sslClientCert: 'Client certificate',
-  sslClientKey: 'Client key',
-}
-
-const BOOLEAN_KEYS = new Set(['skipObjectScan', 'rejectUnauthorized'])
-const NUMBER_KEYS = new Set(['port'])
-const MULTILINE_KEYS = new Set(['caCert', 'sslClientCert', 'sslClientKey'])
-
-/** A field of an engine schema, and whether the schema requires it. */
-interface SchemaField {
-  key: string
-  required: boolean
-}
-
-interface EngineForm {
-  definition: SchemaField[]
-  ssl: { keys: SchemaField[]; modes: readonly string[] } | null
-  credential: SchemaField[]
-}
-
-function objectShape(schema: z.ZodType, where: string): Record<string, z.ZodType> {
-  if (!(schema instanceof z.ZodObject)) throw new Error(`${where} must be an object schema`)
-  return schema.shape as Record<string, z.ZodType>
-}
-
-function fieldsOf(shape: Record<string, z.ZodType>): SchemaField[] {
-  return Object.entries(shape).map(([key, schema]) => ({ key, required: schema.def.type !== 'optional' }))
-}
-
-// Both optional() and exactOptional() report the def type `optional` and keep the inner schema in `innerType`.
-function unwrapOptional(schema: z.ZodType): z.ZodType {
-  return schema.def.type === 'optional' ? (schema.def as unknown as { innerType: z.ZodType }).innerType : schema
-}
-
-function requireLabels(fields: SchemaField[], labels: Readonly<Record<string, string>>, prefix: string) {
-  for (const { key } of fields) {
-    if (labels[key] === undefined) throw new Error(`The connection form has no label for ${prefix}${key}`)
-  }
-}
-
-/** The fields the form renders for an engine, read from its definition and credential schemas. */
-function engineForm(engine: EngineId): EngineForm {
-  const spec = ENGINES[engine]
-  const { ssl, ...rest } = objectShape(spec.definition, `The definition schema of ${engine}`)
-  let sslForm: EngineForm['ssl'] = null
-  if (ssl !== undefined) {
-    const { mode, ...sslRest } = objectShape(unwrapOptional(ssl), `The ssl schema of ${engine}`)
-    if (!(mode instanceof z.ZodEnum)) throw new Error(`The ssl.mode schema of ${engine} must be an enum`)
-    sslForm = { keys: fieldsOf(sslRest), modes: mode.options.map(String) }
-  }
-  const form: EngineForm = {
-    definition: fieldsOf(rest),
-    ssl: sslForm,
-    credential: fieldsOf(objectShape(spec.credential, `The credential schema of ${engine}`)),
-  }
-  requireLabels(form.definition, DEFINITION_LABELS, '')
-  requireLabels(form.ssl?.keys ?? [], SSL_LABELS, 'ssl.')
-  requireLabels(form.credential, CREDENTIAL_LABELS, 'the credential key ')
-  return form
-}
+/** The engines in the picker, by display name. */
+const ENGINE_CHOICES = [...ENGINE_IDS]
+  .map((id) => ({ id, label: engineDisplayName(id) }))
+  .sort((a, b) => a.label.localeCompare(b.label))
 
 /** The values of the definition inputs, keyed by their path such as `host` or `ssl.mode`. */
 type DefinitionValues = Record<string, string | boolean | undefined>
 type CredentialValues = Record<string, string>
 
+/** The inputs of a stored definition, a nested object flattened into dotted paths. */
 function definitionValues(definition: ConnectionDefinition): DefinitionValues {
   const values: DefinitionValues = {}
+  const put = (key: string, value: unknown) => {
+    values[key] = typeof value === 'boolean' ? value : String(value)
+  }
   for (const [key, value] of Object.entries(definition)) {
-    if (key === 'ssl' && typeof value === 'object' && value !== null) {
-      for (const [sslKey, sslValue] of Object.entries(value)) {
-        values[`ssl.${sslKey}`] = typeof sslValue === 'boolean' ? sslValue : String(sslValue)
-      }
+    if (typeof value === 'object' && value !== null && !Array.isArray(value)) {
+      for (const [nestedKey, nestedValue] of Object.entries(value)) put(`${key}.${nestedKey}`, nestedValue)
     } else {
-      values[key] = typeof value === 'boolean' ? value : String(value)
+      put(key, value)
     }
   }
   return values
 }
 
 /** A value as the schema takes it, or undefined for an input left empty. */
-function definitionValue(key: string, value: string | boolean | undefined): unknown {
+function definitionValue(key: FormKey, value: string | boolean | undefined): unknown {
   if (value === undefined || value === '') return undefined
   if (typeof value === 'boolean') return value
-  if (NUMBER_KEYS.has(key)) return Number(value)
+  if (key.domain?.type === 'integer') return Number(value)
   return value
 }
 
-/** The definition the inputs describe for an engine: only its keys, and an ssl object only with a mode chosen. */
-function buildDefinition(form: EngineForm, values: DefinitionValues): Record<string, unknown> {
+/** Whether the form draws a definition key: the engine reads it under the inputs, and its nested object is set. */
+function definitionKeyShown(spec: EngineSpec, key: FormKey, values: DefinitionValues): boolean {
+  const gate = nestedGate(key.key)
+  if (gate !== undefined && (values[gate] === undefined || values[gate] === '')) return false
+  return keyShown(spec.entry, key.control, values)
+}
+
+/** The definition the inputs describe for an engine: only the keys it draws, and a nested object only with its gate. */
+function buildDefinition(spec: EngineSpec, values: DefinitionValues): Record<string, unknown> {
   const definition: Record<string, unknown> = {}
-  for (const { key } of form.definition) {
-    const value = definitionValue(key, values[key])
-    if (value !== undefined) definition[key] = value
-  }
-  const mode = values['ssl.mode']
-  if (form.ssl !== null && typeof mode === 'string' && mode !== '') {
-    const ssl: Record<string, unknown> = { mode }
-    for (const { key } of form.ssl.keys) {
-      const value = definitionValue(key, values[`ssl.${key}`])
-      if (value !== undefined) ssl[key] = value
-    }
-    definition.ssl = ssl
+  for (const key of spec.form.definition) {
+    if (!definitionKeyShown(spec, key, values)) continue
+    const value = definitionValue(key, values[key.key])
+    if (value === undefined) continue
+    const [head, ...rest] = key.key.split('.')
+    if (rest.length === 0) definition[head] = value
+    else definition[head] = { ...(definition[head] as Record<string, unknown> | undefined), [rest.join('.')]: value }
   }
   return definition
 }
 
-/** A credential set from its inputs, or undefined when every input is empty. */
-function buildCredential(form: EngineForm, values: CredentialValues): Record<string, string> | undefined {
-  const credential: Record<string, string> = {}
-  for (const { key } of form.credential) {
+/** A credential set from its inputs, or undefined when every input it draws is empty. */
+function buildCredential(spec: EngineSpec, values: CredentialValues, definition: DefinitionValues): CredentialValues | undefined {
+  const credential: CredentialValues = {}
+  for (const { key, control } of spec.form.credentials) {
+    if (!keyShown(spec.entry, control, definition)) continue
     if (values[key] !== undefined && values[key] !== '') credential[key] = values[key]
   }
   return Object.keys(credential).length === 0 ? undefined : credential
@@ -233,9 +176,10 @@ interface TextFieldProps {
   messages: string[] | undefined
   type?: 'text' | 'number' | 'password'
   multiline?: boolean
+  placeholder?: string
 }
 
-function TextField({ id, label, required, value, onChange, messages, type = 'text', multiline = false }: TextFieldProps) {
+function TextField({ id, label, required, value, onChange, messages, type = 'text', multiline = false, placeholder }: TextFieldProps) {
   return (
     <div className="space-y-2">
       <div className="flex items-center gap-2">
@@ -256,6 +200,7 @@ function TextField({ id, label, required, value, onChange, messages, type = 'tex
           id={id}
           type={type}
           value={value}
+          placeholder={placeholder}
           autoComplete={type === 'password' ? 'new-password' : 'off'}
           onChange={(event) => onChange(event.target.value)}
         />
@@ -289,10 +234,69 @@ function CheckboxField(props: {
   )
 }
 
+/** The id of the input of a key, its dots as hyphens, such as `definition-ssl-mode`. */
+function inputId(prefix: string, key: string): string {
+  return `${prefix}-${key.replaceAll('.', '-')}`
+}
+
+interface CatalogFieldProps {
+  id: string
+  formKey: FormKey
+  value: string | boolean | undefined
+  onChange: (value: string | boolean) => void
+  messages: string[] | undefined
+}
+
+/** One key drawn by the kind of its catalog control. */
+function CatalogField({ id, formKey, value, onChange, messages }: CatalogFieldProps) {
+  const { control, required } = formKey
+  const text = typeof value === 'string' ? value : ''
+  switch (control.kind) {
+    case 'checkbox':
+      return <CheckboxField id={id} label={control.label} checked={value === true} onChange={onChange} messages={messages} />
+    case 'select': {
+      const absent = control.choices?.find((choice) => choice.value === control.default)
+      return (
+        <div className="space-y-2">
+          <div className="flex items-center gap-2">
+            <Label htmlFor={id}>{control.label}</Label>
+            <OptionalHint required={required} />
+          </div>
+          <select id={id} className={SELECT_CLASS} value={text} onChange={(event) => onChange(event.target.value)}>
+            {/* The empty choice stores nothing, so the engine reads its default. */}
+            <option value="">{absent === undefined ? 'None' : `Default (${absent.label})`}</option>
+            {(control.choices ?? []).map((choice) => (
+              <option key={choice.value} value={choice.value}>
+                {choice.label}
+              </option>
+            ))}
+          </select>
+          <FieldError messages={messages} />
+        </div>
+      )
+    }
+    default:
+      return (
+        <TextField
+          id={id}
+          label={control.label}
+          required={required}
+          type={control.kind === 'integer' ? 'number' : control.kind === 'secret' ? 'password' : 'text'}
+          multiline={control.kind === 'pem' || control.kind === 'textarea'}
+          placeholder={control.default === undefined ? undefined : String(control.default)}
+          value={text}
+          onChange={onChange}
+          messages={messages}
+        />
+      )
+  }
+}
+
 interface CredentialFieldsProps {
   legend: string
   idPrefix: string
-  fields: SchemaField[]
+  spec: EngineSpec
+  definition: DefinitionValues
   values: CredentialValues
   onChange: (key: string, value: string) => void
   errors: FieldErrors
@@ -300,23 +304,22 @@ interface CredentialFieldsProps {
   hint?: string
 }
 
-function CredentialFields({ legend, idPrefix, fields, values, onChange, errors, errorKey, hint }: CredentialFieldsProps) {
+function CredentialFields({ legend, idPrefix, spec, definition, values, onChange, errors, errorKey, hint }: CredentialFieldsProps) {
+  const shown = spec.form.credentials.filter(({ control }) => keyShown(spec.entry, control, definition))
   return (
     <fieldset className="space-y-3 rounded-md border border-border/60 p-4">
       <legend className="px-1 text-sm font-medium">{legend}</legend>
       {hint && <p className="text-xs text-muted-foreground">{hint}</p>}
+      {shown.length === 0 && <p className="text-xs text-muted-foreground">{spec.label} takes no credential here.</p>}
       <FieldError messages={errors[errorKey]} />
-      {fields.map(({ key, required }) => (
-        <TextField
-          key={key}
-          id={`${idPrefix}-${key}`}
-          label={CREDENTIAL_LABELS[key]}
-          required={required}
-          type={key === 'password' ? 'password' : 'text'}
-          multiline={MULTILINE_KEYS.has(key)}
-          value={values[key] ?? ''}
-          onChange={(value) => onChange(key, value)}
-          messages={errors[`${errorKey}.${key}`]}
+      {shown.map((formKey) => (
+        <CatalogField
+          key={formKey.key}
+          id={inputId(idPrefix, formKey.key)}
+          formKey={formKey}
+          value={values[formKey.key]}
+          onChange={(value) => onChange(formKey.key, String(value))}
+          messages={errors[`${errorKey}.${formKey.key}`]}
         />
       ))}
     </fieldset>
@@ -331,9 +334,10 @@ export function ConnectionForm({ connection }: { connection?: ConnectionFormConn
   if (connection !== undefined && !isEngineId(connection.engine)) {
     throw new Error(`Connection ${connection.id} has the engine ${connection.engine}, which Platform does not offer`)
   }
-  const storedEngine = connection?.engine as EngineId | undefined
+  const storedEngine = connection?.engine
 
-  const [engine, setEngine] = useState<EngineId>(storedEngine ?? 'postgres')
+  // A new connection starts with no engine chosen, so no engine is the form's default.
+  const [engine, setEngine] = useState<string>(storedEngine ?? '')
   const [name, setName] = useState(connection?.name ?? '')
   const [environment, setEnvironment] = useState(connection?.environment ?? '')
   const [groupName, setGroupName] = useState(connection?.groupName ?? '')
@@ -347,11 +351,11 @@ export function ConnectionForm({ connection }: { connection?: ConnectionFormConn
   const [confirmed, setConfirmed] = useState(false)
   const [errors, setErrors] = useState<FieldErrors>({})
 
-  const form = engineForm(engine)
-  const spec = ENGINES[engine]
-  const builtDefinition = buildDefinition(form, definition)
-  const readSet = buildCredential(form, readCredential)
-  const writeSet = writeChoice === 'set' ? (buildCredential(form, writeCredential) ?? {}) : undefined
+  const spec = engine === '' ? undefined : engineSpec(engine)
+  const builtDefinition = spec === undefined ? {} : buildDefinition(spec, definition)
+  const readSet = spec === undefined ? undefined : buildCredential(spec, readCredential, definition)
+  const writeSet =
+    writeChoice === 'set' && spec !== undefined ? (buildCredential(spec, writeCredential, definition) ?? {}) : undefined
 
   // Each envelope is bound to the engine and the exact definition, so changing either asks for the
   // credentials again. A definition value with no canonical form, such as a port that is not an integer, is a change
@@ -409,7 +413,7 @@ export function ConnectionForm({ connection }: { connection?: ConnectionFormConn
 
     let engineErrors: FieldErrors = {}
     try {
-      parseEngineFields(engine, { definition: builtDefinition, readCredential: readSet, writeCredential: writeSet })
+      parseEngineFields(engine, { definition: builtDefinition, readCredential: readSet, writeCredential: writeSet }, stored.definition)
     } catch (error) {
       if (!(error instanceof ValidationError)) throw error
       engineErrors = error.fieldErrors
@@ -456,10 +460,8 @@ export function ConnectionForm({ connection }: { connection?: ConnectionFormConn
     'readCredential',
     'writeCredential',
     'removeWriteCredential',
-    ...form.definition.map(({ key }) => `definition.${key}`),
-    'definition.ssl.mode',
-    ...(form.ssl?.keys ?? []).map(({ key }) => `definition.ssl.${key}`),
-    ...form.credential.flatMap(({ key }) => [`readCredential.${key}`, `writeCredential.${key}`]),
+    ...(spec?.form.definition ?? []).map(({ key }) => `definition.${key}`),
+    ...(spec?.form.credentials ?? []).flatMap(({ key }) => [`readCredential.${key}`, `writeCredential.${key}`]),
   ])
   const otherErrors = Object.entries(errors).filter(([key]) => !shownKeys.has(key))
 
@@ -473,8 +475,6 @@ export function ConnectionForm({ connection }: { connection?: ConnectionFormConn
         { value: 'none', label: 'No write credential' },
         { value: 'set', label: 'Add a write credential' },
       ]
-
-  const sslMode = typeof definition['ssl.mode'] === 'string' ? definition['ssl.mode'] : ''
 
   return (
     <form onSubmit={onSubmit} className="max-w-2xl space-y-6" noValidate>
@@ -545,88 +545,32 @@ export function ConnectionForm({ connection }: { connection?: ConnectionFormConn
               setEngine(next)
             }}
           >
-            {ENGINE_IDS.map((id) => (
+            {engine === '' && (
+              <option value="" disabled>
+                Choose an engine
+              </option>
+            )}
+            {ENGINE_CHOICES.map(({ id, label }) => (
               <option key={id} value={id}>
-                {ENGINES[id].label}
+                {label}
               </option>
             ))}
           </select>
           <FieldError messages={errors.engine} />
         </div>
 
-        {form.definition.map(({ key, required }) =>
-          BOOLEAN_KEYS.has(key) ? (
-            <CheckboxField
-              key={key}
-              id={`definition-${key}`}
-              label={DEFINITION_LABELS[key]}
-              checked={definition[key] === true}
-              onChange={(checked) => changeDefinition(key, checked)}
-              messages={errors[`definition.${key}`]}
+        {spec?.form.definition
+          .filter((formKey) => definitionKeyShown(spec, formKey, definition))
+          .map((formKey) => (
+            <CatalogField
+              key={formKey.key}
+              id={inputId('definition', formKey.key)}
+              formKey={formKey}
+              value={definition[formKey.key]}
+              onChange={(value) => changeDefinition(formKey.key, value)}
+              messages={errors[`definition.${formKey.key}`]}
             />
-          ) : (
-            <TextField
-              key={key}
-              id={`definition-${key}`}
-              label={DEFINITION_LABELS[key]}
-              required={required}
-              type={NUMBER_KEYS.has(key) ? 'number' : 'text'}
-              value={typeof definition[key] === 'string' ? definition[key] : ''}
-              onChange={(value) => changeDefinition(key, value)}
-              messages={errors[`definition.${key}`]}
-            />
-          ),
-        )}
-
-        {form.ssl !== null && (
-          <div className="space-y-4">
-            <div className="space-y-2">
-              <div className="flex items-center gap-2">
-                <Label htmlFor="definition-ssl-mode">SSL mode</Label>
-                <OptionalHint required={false} />
-              </div>
-              <select
-                id="definition-ssl-mode"
-                className={SELECT_CLASS}
-                value={sslMode}
-                onChange={(event) => changeDefinition('ssl.mode', event.target.value)}
-              >
-                <option value="">No SSL settings</option>
-                {form.ssl.modes.map((mode) => (
-                  <option key={mode} value={mode}>
-                    {mode}
-                  </option>
-                ))}
-              </select>
-              <FieldError messages={errors['definition.ssl.mode']} />
-            </div>
-            {sslMode !== '' &&
-              form.ssl.keys.map(({ key, required }) => {
-                const path = `ssl.${key}`
-                return BOOLEAN_KEYS.has(key) ? (
-                  <CheckboxField
-                    key={key}
-                    id={`definition-ssl-${key}`}
-                    label={SSL_LABELS[key]}
-                    checked={definition[path] === true}
-                    onChange={(checked) => changeDefinition(path, checked)}
-                    messages={errors[`definition.${path}`]}
-                  />
-                ) : (
-                  <TextField
-                    key={key}
-                    id={`definition-ssl-${key}`}
-                    label={SSL_LABELS[key]}
-                    required={required}
-                    multiline={MULTILINE_KEYS.has(key)}
-                    value={typeof definition[path] === 'string' ? definition[path] : ''}
-                    onChange={(value) => changeDefinition(path, value)}
-                    messages={errors[`definition.${path}`]}
-                  />
-                )
-              })}
-          </div>
-        )}
+          ))}
       </section>
 
       <div className="border-t border-border/50 dark:border-white/5" />
@@ -643,31 +587,36 @@ export function ConnectionForm({ connection }: { connection?: ConnectionFormConn
           </p>
         )}
 
-        <div className="space-y-2 rounded-md border border-border/60 bg-muted/30 p-4">
-          <p className="text-sm font-medium">Least-privilege setup for {spec.label}</p>
-          <p className="text-xs text-muted-foreground">
-            Studio opens the connection with the read credential, so create it as a principal that can only read:
-          </p>
-          <pre data-testid="least-privilege-sql" className="overflow-x-auto rounded bg-background p-3 font-mono text-xs">
-            {spec.guidance.statements}
-          </pre>
-          <ul className="list-disc space-y-1 pl-5 text-xs text-muted-foreground">
-            {spec.guidance.notes.map((note) => (
-              <li key={note}>{note}</li>
-            ))}
-          </ul>
-        </div>
+        {spec?.guidance !== undefined && (
+          <div className="space-y-2 rounded-md border border-border/60 bg-muted/30 p-4">
+            <p className="text-sm font-medium">Least-privilege setup for {spec.label}</p>
+            <p className="text-xs text-muted-foreground">
+              Studio opens the connection with the read credential, so create it as a principal that can only read:
+            </p>
+            <pre data-testid="least-privilege-sql" className="overflow-x-auto rounded bg-background p-3 font-mono text-xs">
+              {spec.guidance.statements}
+            </pre>
+            <ul className="list-disc space-y-1 pl-5 text-xs text-muted-foreground">
+              {spec.guidance.notes.map((note) => (
+                <li key={note}>{note}</li>
+              ))}
+            </ul>
+          </div>
+        )}
 
-        <CredentialFields
-          legend="Read credential"
-          idPrefix="read"
-          fields={form.credential}
-          values={readCredential}
-          onChange={(key, value) => setReadCredential((current) => ({ ...current, [key]: value }))}
-          errors={errors}
-          errorKey="readCredential"
-          hint={isEdit && !rebinds ? 'Leave empty to keep the stored read credential.' : undefined}
-        />
+        {spec !== undefined && (
+          <CredentialFields
+            legend="Read credential"
+            idPrefix="read"
+            spec={spec}
+            definition={definition}
+            values={readCredential}
+            onChange={(key, value) => setReadCredential((current) => ({ ...current, [key]: value }))}
+            errors={errors}
+            errorKey="readCredential"
+            hint={isEdit && !rebinds ? 'Leave empty to keep the stored read credential.' : undefined}
+          />
+        )}
 
         <div className="space-y-1">
           <div className="flex items-start gap-2">
@@ -679,7 +628,9 @@ export function ConnectionForm({ connection }: { connection?: ConnectionFormConn
               onChange={(event) => setConfirmed(event.target.checked)}
             />
             <Label htmlFor="read-only-confirmed" className="font-normal leading-snug">
-              I confirm that the read credential can only read, as the statements above set it up.
+              {spec?.guidance === undefined
+                ? 'I confirm that the read credential can only read.'
+                : 'I confirm that the read credential can only read, as the statements above set it up.'}
             </Label>
           </div>
           <FieldError messages={errors.readOnlyConfirmed} />
@@ -703,11 +654,12 @@ export function ConnectionForm({ connection }: { connection?: ConnectionFormConn
           <FieldError messages={errors.writeCredential} />
           <FieldError messages={errors.removeWriteCredential} />
         </div>
-        {writeChoice === 'set' && (
+        {writeChoice === 'set' && spec !== undefined && (
           <CredentialFields
             legend="New write credential"
             idPrefix="write"
-            fields={form.credential}
+            spec={spec}
+            definition={definition}
             values={writeCredential}
             onChange={(key, value) => setWriteCredential((current) => ({ ...current, [key]: value }))}
             errors={errors}

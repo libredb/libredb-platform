@@ -242,6 +242,28 @@ afterEach(() => {
 })
 
 describe('updateDatabaseConnection', () => {
+  it('a credential alone is checked under the stored definition: a sentinel password for a sentinel row only', async () => {
+    const sentinel = { topology: 'sentinel', masterName: 'mymaster', sentinelNodes: 'sentinel-0:26379' }
+    tables.databaseConnection.push(
+      connection('conn-sentinel', { name: 'Cache', engine: 'redis', definition: sentinel, writeSecret: null }),
+      connection('conn-standalone', { name: 'Cache 2', engine: 'redis', definition: { host: 'cache.internal' }, writeSecret: null }),
+    )
+    const readCredential = { user: 'reader', password: 'read-pass', sentinelPassword: 'sentinel-pass' }
+
+    const accepted = await update({ id: 'conn-sentinel', readCredential, readOnlyConfirmed: true })
+    expect(accepted).toEqual({ success: true, data: { id: 'conn-sentinel' } })
+    expect(row('conn-sentinel').definition).toEqual(sentinel)
+
+    const before = { ...row('conn-standalone') }
+    const refused = await update({ id: 'conn-standalone', readCredential, readOnlyConfirmed: true })
+    expect(refused).toEqual({
+      success: false,
+      error: 'Validation failed',
+      fieldErrors: { 'readCredential.sentinelPassword': [expect.stringContaining('Sentinel password is read only when')] },
+    })
+    expect(row('conn-standalone')).toEqual(before)
+  })
+
   it('a connection of another tenant answers NotFound', async () => {
     const before = tables.databaseConnection.map((candidate) => ({ ...candidate }))
 

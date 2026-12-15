@@ -1,290 +1,313 @@
 /**
- * The database engines Platform governs: for each, the strict schema of its connection definition,
- * the strict schema of the credential set sealed for each access level, and the least-privilege guidance the
- * connection form shows.
+ * The database engines Platform governs, built from the engine catalog of the pinned Studio build
+ * (src/shared/lib/engine-catalog): for each governable engine, the strict schema of its connection definition, the
+ * strict schema of the credential set sealed for each access level, the keys the connection form draws, and the
+ * least-privilege guidance where Platform has some.
  *
- * A definition holds only keys and values that the definition allowlist of Studio's contract admits,
- * so Studio never skips a connection Platform created, and only the keys the engine's provider in Studio reads.
- * engines.test.ts checks every schema against the vendored tests/fixtures/governance/contract-v1.json.
- * A credential set holds lsb1 plaintext keys that the provider reads, and is sealed, never stored.
- * The file engines sqlite, duckdb and libredb are never governed, so they are not offered.
+ * Nothing here lists an engine. A definition holds only the engine's definition keys of the catalog, each with a value
+ * in its domain, so Studio's row admission never skips it as DEFINITION_INVALID or DEFINITION_HAS_SECRET; the server-level
+ * field is required, so it is never SERVER_LEVEL_NOT_ALLOWED. A credential set holds only the engine's credential keys,
+ * which the sealer admits for that engine. A key the catalog draws only under another key's value is refused while that
+ * value does not hold, the controlling key read as its default when absent, because the engine never reads it then.
+ * The rules a catalog key publishes are checked as Studio's admission checks them: each but the host rule only while the
+ * key is shown, the host rule (host-rule.ts) whenever a host is present.
  *
- * Nothing here runs only on the server, so the connection form can render the fields of each engine from it.
+ * Nothing here runs only on the server, so the connection form validates with the same schemas.
  */
 import { z } from 'zod'
-import type { CredentialSet, PlaintextKey } from '@/shared/lib/sealing/lsb1'
+import {
+  GOVERNABLE_ENGINE_IDS,
+  governableEngine,
+  isGovernableEngineId,
+  type CatalogEntry,
+  type FieldControl,
+  type HostForm,
+  type KeyRules,
+  type ValueDomain,
+} from '@/shared/lib/engine-catalog/catalog'
+import type { CredentialSet } from '@/shared/lib/sealing/lsb1'
+import { hostRuleAccepts } from './host-rule'
+import { LEAST_PRIVILEGE_GUIDANCE, type LeastPrivilegeGuidance } from './least-privilege-guidance'
 
-/** The engines Platform offers, by their Studio type id. */
-export const ENGINE_IDS = ['postgres', 'mysql', 'mssql', 'oracle', 'mongodb', 'redis'] as const
+export type { LeastPrivilegeGuidance }
 
-export type EngineId = (typeof ENGINE_IDS)[number]
+/** The engines Platform offers, by their Studio type id: the governable engines of the catalog, in its order. */
+export const ENGINE_IDS = GOVERNABLE_ENGINE_IDS
 
-/** The values of `ssl.mode` in the definition allowlist. */
-export const SSL_MODES = ['disable', 'require', 'verify-system', 'verify-ca', 'verify-full'] as const
+/** A Studio type id that `isEngineId` accepted. */
+export type EngineId = string
 
 /** A connection definition: the non-secret fields Studio reads from bridge.connections_v1. */
 export type ConnectionDefinition = Readonly<Record<string, unknown>>
 
-/** How to create a principal that can only read, shown with a confirmation the admin must give. */
-export interface LeastPrivilegeGuidance {
-  /** Statements in the engine's own language, with placeholders in angle brackets. */
-  readonly statements: string
-  /** What the statements cannot express, such as an engine that has no connection limit per principal. */
-  readonly notes: readonly string[]
+/** A key the connection form draws, with the rules it is checked by. */
+export interface FormKey {
+  /** The definition path, dotted for a key of a nested object, or the credential key. */
+  readonly key: string
+  readonly control: FieldControl
+  /** The value domain of a definition key; a credential is always text. */
+  readonly domain?: ValueDomain
+  /** Whether the key is required whenever it is drawn. */
+  readonly required: boolean
+}
+
+/** A refusal of a credential key that depends on the definition, by its path within the credential set. */
+export interface CredentialIssue {
+  readonly path: readonly string[]
+  readonly message: string
 }
 
 export interface EngineSpec {
   readonly id: EngineId
   readonly label: string
+  readonly entry: CatalogEntry
   readonly definition: z.ZodType<ConnectionDefinition>
+  /** The credential keys and values on their own; `credentialIssues` adds the checks that read the definition. */
   readonly credential: z.ZodType<CredentialSet>
-  readonly guidance: LeastPrivilegeGuidance
+  /** The refusals of a credential set under a definition: a key the engine does not read under it, or one it requires. */
+  credentialIssues(definition: ConnectionDefinition, credential: CredentialSet): CredentialIssue[]
+  readonly form: { readonly definition: readonly FormKey[]; readonly credentials: readonly FormKey[] }
+  readonly guidance?: LeastPrivilegeGuidance
 }
 
-const PEM = /-----BEGIN [A-Z0-9 ]+-----[\s\S]*-----END [A-Z0-9 ]+-----/
+/**
+ * Credential keys Platform never seals although an engine lists them: a connection string carries an address inside
+ * the envelope, past the host the definition binds and the admin sees.
+ */
+const NOT_OFFERED_CREDENTIAL_KEYS: ReadonlySet<string> = new Set(['connectionString'])
 
-/** A string field whose absence reads `<label> is required`, as its empty value does. */
-function text(label: string) {
-  return z.string({ error: (issue) => (issue.input === undefined ? `${label} is required` : `${label} must be text`) })
+/** The key a nested object of the definition needs whenever it is set: a TLS setting is read only with its mode. */
+const NESTED_REQUIRED: Readonly<Record<string, string>> = { ssl: 'mode' }
+
+/** The most characters a text value may hold, by the kind of its control. */
+const MAX_CHARACTERS: Readonly<Record<FieldControl['kind'], number>> = {
+  text: 4096,
+  select: 4096,
+  secret: 4096,
+  integer: 4096,
+  checkbox: 4096,
+  textarea: 16384,
+  pem: 16384,
 }
 
-// Studio writes the host into a connection URL for MongoDB and Oracle, so a host is a DNS name or an IPv4 address, and
-// nothing that could carry a port, a user, a path, a second host or URL options.
-const host = text('Host')
-  .trim()
-  .min(1, 'Host is required')
-  .max(253)
-  .regex(/^[A-Za-z0-9_.-]+$/, 'must be a host name or an IPv4 address, without a port')
+const PEM = /^-----BEGIN [A-Z0-9 ]+-----[\s\S]*-----END [A-Z0-9 ]+-----\s*$/
 
-const port = z.number().int().min(1).max(65535)
-
-const skipObjectScan = z.boolean()
-
-const sqlDatabase = text('Database').trim().min(1, 'Database is required').max(128)
-
-// A MongoDB database name goes into the path of the URL Studio builds, so it holds no URL syntax.
-const mongoDatabase = z
-  .string()
-  .trim()
-  .min(1, 'Database is required when set')
-  .max(63)
-  .regex(/^[A-Za-z0-9_-]+$/, 'must be letters, digits, underscores or hyphens')
-
-// Oracle's Easy Connect string ends with the service name after the host and port.
-const serviceName = text('Service name')
-  .trim()
-  .min(1, 'Service name is required')
-  .max(128)
-  .regex(/^[A-Za-z0-9_.$#-]+$/, 'must be a service name such as ORCLPDB1')
-
-const instanceName = z
-  .string()
-  .trim()
-  .min(1, 'Instance name is required when set')
-  .regex(/^[A-Za-z_#][A-Za-z0-9_$#]{0,15}$/, 'must be a SQL Server instance name of at most 16 characters')
-
-// Redis selects a numbered database; Studio refuses any other value.
-const redisDatabase = z.string().trim().regex(/^(0|[1-9][0-9]{0,4})$/, 'must be a database number such as 0')
-
-const sslMode = z.enum(SSL_MODES, {
-  error: (issue) =>
-    issue.input === undefined ? 'SSL mode is required when SSL is set' : `must be one of ${SSL_MODES.join(', ')}`,
-})
-
-const caCert = z.string().trim().min(1).max(16384).regex(PEM, 'must be a PEM certificate')
-
-// The TLS fields each provider in Studio reads: SQL Server reads the mode only, PostgreSQL, MySQL and Oracle derive
-// certificate verification from the mode, and MongoDB and Redis also take an explicit rejectUnauthorized.
-const sslModeOnly = z.strictObject({ mode: sslMode })
-const sslWithCa = z.strictObject({ mode: sslMode, caCert: caCert.exactOptional() })
-const sslWithCaAndVerification = z.strictObject({
-  mode: sslMode,
-  caCert: caCert.exactOptional(),
-  rejectUnauthorized: z.boolean().exactOptional(),
-})
-
-const user = text('User').min(1, 'User is required').max(512)
-const password = text('Password').min(1, 'Password is required').max(4096)
-const clientCertificate = z.string().min(1).max(16384).regex(PEM, 'must be a PEM certificate')
-const clientKey = z.string().min(1).max(16384).regex(PEM, 'must be a PEM private key')
-
-type CredentialShape = { readonly [K in PlaintextKey]?: z.ZodType }
-
-// The login of a principal; the user name lives in the envelope, never in the definition.
-const LOGIN = { user, password } satisfies CredentialShape
-
-// A TLS client certificate and its key, which Studio maps into ssl.clientCert and ssl.clientKey.
-const TLS_CLIENT = {
-  sslClientCert: clientCertificate.exactOptional(),
-  sslClientKey: clientKey.exactOptional(),
-} satisfies CredentialShape
-
-function certificateWithKey(credential: { sslClientCert?: string; sslClientKey?: string }, ctx: z.RefinementCtx) {
-  if ((credential.sslClientCert === undefined) === (credential.sslClientKey === undefined)) return
-  const missing = credential.sslClientCert === undefined ? 'sslClientCert' : 'sslClientKey'
-  ctx.addIssue({ code: 'custom', path: [missing], message: 'A TLS client certificate and its key are given together' })
+/** The rules of a key as published, the server-level field required whether or not its rules say so. */
+function rulesOf(entry: CatalogEntry, key: string, published: KeyRules | undefined): KeyRules {
+  const rules = published ?? {}
+  return key === entry.serverLevelField ? { ...rules, required: rules.required ?? 'nonEmpty' } : rules
 }
 
-const loginOnly = z.strictObject(LOGIN)
-const loginWithClientCertificate = z.strictObject({ ...LOGIN, ...TLS_CLIENT }).superRefine(certificateWithKey)
+/** What a host must be, by the form its engine's open reads it in. */
+function hostRefusal(label: string, form: HostForm): string {
+  switch (form.form) {
+    case 'bare':
+      return `${label} must be a host name or an IP address, with no user, port, path or options`
+    case 'endpoint':
+      return `${label} must be a URL such as ${form.schemes[0].scheme}://host:port, with no user, query or fragment`
+    case 'reading':
+      return `${label} does not name a host Studio reads`
+  }
+}
 
-const CONNECTION_LIMIT_NOTE =
-  'Set <limit> to provider.poolMaxPerUser (3 by default) times the number of users granted the connection, and give the write login a connection limit of its own.'
+/** The schema of a text value: trimmed for a definition, exact for a credential, then checked by its rules. */
+function textSchema(control: FieldControl, rules: KeyRules, required: boolean, trim: boolean): z.ZodType<string> {
+  const { label } = control
+  const text = z.string({ error: (issue) => (issue.input === undefined ? `${label} is required` : `${label} must be text`) })
+  const max = MAX_CHARACTERS[control.kind]
+  let schema = (trim ? text.trim() : text)
+    .min(1, required ? `${label} is required` : `${label} must not be blank`)
+    .max(max, `${label} must be at most ${max} characters`)
+  // A required credential is not only whitespace, nonEmpty or nonBlank: a package's own seed check may skip a blank
+  // one, and none signs in. It is kept as written; a definition value is trimmed already.
+  if (!trim && rules.required !== undefined) schema = schema.refine((value) => value.trim() !== '', `${label} is required`)
+  if (control.kind === 'pem') schema = schema.regex(PEM, `${label} must be PEM`)
+  const { format, length, host } = rules
+  if (format !== undefined) {
+    // Tested as Studio tests it, so the pattern matches anywhere unless it anchors itself.
+    const pattern = new RegExp(format.pattern, format.flags)
+    schema = schema.refine((value) => pattern.test(value), `${label} does not have a form Studio accepts`)
+  }
+  if (length !== undefined) {
+    // String length counts UTF-16 code units, as Studio counts them.
+    schema = schema.refine(
+      (value) => value.length >= length.min && value.length <= length.max,
+      `${label} must be from ${length.min} to ${length.max} characters`,
+    )
+  }
+  if (host !== undefined) schema = schema.refine((value) => hostRuleAccepts(host, value), hostRefusal(label, host))
+  return schema
+}
 
-export const ENGINES: Readonly<Record<EngineId, EngineSpec>> = {
-  postgres: {
-    id: 'postgres',
-    label: 'PostgreSQL',
-    // A definition without a database would open catalog sessions to every database the credential reaches.
-    definition: z.strictObject({
-      host,
-      port: port.exactOptional(),
-      database: sqlDatabase,
-      skipObjectScan: skipObjectScan.exactOptional(),
-      ssl: sslWithCa.exactOptional(),
-    }),
-    credential: loginWithClientCertificate,
-    guidance: {
-      statements: [
-        "CREATE ROLE libredb_read LOGIN PASSWORD '<password>' CONNECTION LIMIT <limit>;",
-        'GRANT CONNECT ON DATABASE <database> TO libredb_read;',
-        'GRANT USAGE ON SCHEMA <schema> TO libredb_read;',
-        'GRANT SELECT ON ALL TABLES IN SCHEMA <schema> TO libredb_read;',
-        'ALTER DEFAULT PRIVILEGES IN SCHEMA <schema> GRANT SELECT ON TABLES TO libredb_read;',
-        '-- PostgreSQL 14 and older let every role create objects in schema public.',
-        'REVOKE CREATE ON SCHEMA public FROM PUBLIC;',
-      ].join('\n'),
-      notes: [
-        'Never make libredb_read the owner of an object or a member of pg_write_all_data, either of which lets it write.',
-        'ALTER DEFAULT PRIVILEGES covers the tables created later by the role that runs it, so run it as each role that creates tables in the schema.',
-        CONNECTION_LIMIT_NOTE,
-      ],
-    },
-  },
-  mysql: {
-    id: 'mysql',
-    label: 'MySQL',
-    definition: z.strictObject({
-      host,
-      port: port.exactOptional(),
-      database: sqlDatabase,
-      skipObjectScan: skipObjectScan.exactOptional(),
-      ssl: sslWithCa.exactOptional(),
-    }),
-    credential: loginWithClientCertificate,
-    guidance: {
-      statements: [
-        "CREATE USER 'libredb_read'@'%' IDENTIFIED BY '<password>' WITH MAX_USER_CONNECTIONS <limit>;",
-        "GRANT SELECT, SHOW VIEW ON <database>.* TO 'libredb_read'@'%';",
-      ].join('\n'),
-      notes: [
-        'Replace % with the address Studio connects from, and grant libredb_read no global privilege.',
-        CONNECTION_LIMIT_NOTE,
-      ],
-    },
-  },
-  mssql: {
-    id: 'mssql',
-    label: 'SQL Server',
-    // Studio's SQL Server provider refuses a connection without a database.
-    definition: z.strictObject({
-      host,
-      port: port.exactOptional(),
-      database: sqlDatabase,
-      instanceName: instanceName.exactOptional(),
-      skipObjectScan: skipObjectScan.exactOptional(),
-      ssl: sslModeOnly.exactOptional(),
-    }),
-    credential: loginOnly,
-    guidance: {
-      statements: [
-        "CREATE LOGIN libredb_read WITH PASSWORD = '<password>';",
-        'USE <database>;',
-        'CREATE USER libredb_read FOR LOGIN libredb_read;',
-        'ALTER ROLE db_datareader ADD MEMBER libredb_read;',
-      ].join('\n'),
-      notes: [
-        'SQL Server has no connection limit per login: limit the sessions of libredb_read with a logon trigger, or limit the users granted the connection.',
-        CONNECTION_LIMIT_NOTE,
-      ],
-    },
-  },
-  oracle: {
-    id: 'oracle',
-    label: 'Oracle',
-    // Studio would fall back to the service ORCL without a service name.
-    definition: z.strictObject({
-      host,
-      port: port.exactOptional(),
-      serviceName,
-      skipObjectScan: skipObjectScan.exactOptional(),
-      ssl: sslWithCa.exactOptional(),
-    }),
-    credential: loginWithClientCertificate,
-    guidance: {
-      statements: [
-        'CREATE PROFILE libredb_read_profile LIMIT SESSIONS_PER_USER <limit>;',
-        'CREATE USER libredb_read IDENTIFIED BY "<password>" PROFILE libredb_read_profile;',
-        'GRANT CREATE SESSION TO libredb_read;',
-        'GRANT READ ON <schema>.<table> TO libredb_read;',
-      ].join('\n'),
-      notes: [
-        'Grant READ on each table or view the users may query, and never a system privilege such as SELECT ANY TABLE.',
-        'SESSIONS_PER_USER applies only while the initialization parameter RESOURCE_LIMIT is TRUE.',
-        CONNECTION_LIMIT_NOTE,
-      ],
-    },
-  },
-  mongodb: {
-    id: 'mongodb',
-    label: 'MongoDB',
-    definition: z.strictObject({
-      host,
-      port: port.exactOptional(),
-      database: mongoDatabase.exactOptional(),
-      authSource: mongoDatabase.exactOptional(),
-      skipObjectScan: skipObjectScan.exactOptional(),
-      ssl: sslWithCaAndVerification.exactOptional(),
-    }),
-    credential: loginWithClientCertificate,
-    guidance: {
-      statements: [
-        'use admin',
-        'db.createUser({',
-        '  user: "libredb_read",',
-        '  pwd: "<password>",',
-        '  roles: [{ role: "read", db: "<database>" }]',
-        '})',
-      ].join('\n'),
-      notes: [
-        'Set authSource to admin in the definition, the database the user is created in.',
-        'MongoDB has no connection limit per user: net.maxIncomingConnections limits the connections of the whole server.',
-      ],
-    },
-  },
-  redis: {
-    id: 'redis',
-    label: 'Redis',
-    definition: z.strictObject({
-      host,
-      port: port.exactOptional(),
-      database: redisDatabase.exactOptional(),
-      skipObjectScan: skipObjectScan.exactOptional(),
-      ssl: sslWithCaAndVerification.exactOptional(),
-    }),
-    credential: loginWithClientCertificate,
-    guidance: {
-      statements: 'ACL SETUSER libredb_read on ><password> ~* -@all +@read +ping +info',
-      notes: [
-        'Add +select when the definition names a database other than 0.',
-        'Redis has no connection limit per user: maxclients limits the connections of the whole server.',
-      ],
-    },
-  },
+function valueSchema(domain: ValueDomain, control: FieldControl, rules: KeyRules, required: boolean): z.ZodType {
+  const { label } = control
+  const missing = (input: unknown, otherwise: string) => (input === undefined ? `${label} is required` : otherwise)
+  switch (domain.type) {
+    case 'boolean':
+      return z.boolean({ error: (issue) => missing(issue.input, `${label} must be true or false`) })
+    case 'integer':
+      return z
+        .number({ error: (issue) => missing(issue.input, `${label} must be a number`) })
+        .int(`${label} must be a whole number`)
+        .min(domain.minimum, `${label} must be from ${domain.minimum} to ${domain.maximum}`)
+        .max(domain.maximum, `${label} must be from ${domain.minimum} to ${domain.maximum}`)
+    case 'string':
+      if (domain.enum !== undefined) {
+        const values = domain.enum as [string, ...string[]]
+        return z.enum(values, { error: (issue) => missing(issue.input, `${label} must be one of ${values.join(', ')}`) })
+      }
+      return textSchema(control, rules, required, true)
+  }
+}
+
+/** The value of a top-level definition key, as the engine reads it: its control's default when absent or empty. */
+function readValue(entry: CatalogEntry, definition: ConnectionDefinition, field: string): unknown {
+  const value = definition[field]
+  return value === undefined || value === '' ? entry.definition.find(({ path }) => path === field)?.control.default : value
+}
+
+function holds(entry: CatalogEntry, definition: ConnectionDefinition, condition: { field: string; equals: string }) {
+  return String(readValue(entry, definition, condition.field)) === condition.equals
+}
+
+/** Whether the engine reads, and the form draws, a key with this control under the definition. */
+export function keyShown(entry: CatalogEntry, control: FieldControl, definition: ConnectionDefinition): boolean {
+  return control.shownWhen === undefined || holds(entry, definition, control.shownWhen)
+}
+
+/**
+ * The key of a nested object that must be set for the object's other keys to be read, such as `ssl.mode` for
+ * `ssl.caCert`, or undefined for a top-level key and for that key itself.
+ */
+export function nestedGate(path: string): string | undefined {
+  const [head, ...rest] = path.split('.')
+  const gate = NESTED_REQUIRED[head]
+  return rest.length === 0 || gate === undefined || gate === rest.join('.') ? undefined : `${head}.${gate}`
+}
+
+/** How a condition reads in a sentence: the controlling key's label and the label of the value it must hold. */
+function describe(entry: CatalogEntry, condition: { field: string; equals: string }): string {
+  const controller = entry.definition.find(({ path }) => path === condition.field)
+  const choice = controller?.control.choices?.find(({ value }) => value === condition.equals)
+  return `${controller?.control.label ?? condition.field} is ${choice?.label ?? condition.equals}`
+}
+
+function valueAt(values: Readonly<Record<string, unknown>>, path: string): unknown {
+  return path
+    .split('.')
+    .reduce<unknown>((value, segment) => (typeof value === 'object' && value !== null ? (value as Record<string, unknown>)[segment] : undefined), values)
+}
+
+/** A key whose requirement or presence depends on another key, which the object's own shape cannot express. */
+interface ConditionalKey {
+  readonly key: string
+  readonly control: FieldControl
+  readonly rules: KeyRules
+}
+
+/** The refusals of the keys of `values` that depend on the definition. */
+function conditionalIssues(
+  entry: CatalogEntry,
+  keys: readonly ConditionalKey[],
+  definition: ConnectionDefinition,
+  values: Readonly<Record<string, unknown>>,
+): CredentialIssue[] {
+  const issues: CredentialIssue[] = []
+  for (const { key, control, rules } of keys) {
+    const path = key.split('.')
+    const present = valueAt(values, key) !== undefined
+    const shown = keyShown(entry, control, definition)
+    if (!shown) {
+      if (present) {
+        issues.push({ path, message: `${control.label} is read only when ${describe(entry, control.shownWhen!)}` })
+      }
+      continue
+    }
+    // A required key the shape cannot require, because it is required only while it is shown.
+    if (rules.required !== undefined && control.shownWhen !== undefined && !present) {
+      issues.push({ path, message: `${control.label} is required` })
+    }
+  }
+  return issues
+}
+
+/** Whether the object's own shape requires the key: required always, under no condition. */
+function requiredByShape(control: FieldControl, rules: KeyRules): boolean {
+  return rules.required !== undefined && control.shownWhen === undefined
+}
+
+/** Builds the schemas and form keys of one catalog entry. engineSpec builds each governable engine's once. */
+export function buildEngineSpec(entry: CatalogEntry): EngineSpec {
+  const definitionKeys: FormKey[] = []
+  const definitionConditions: ConditionalKey[] = []
+  const top: Record<string, z.ZodType> = {}
+  const nested: Record<string, Record<string, z.ZodType>> = {}
+  for (const { path, domain, control, rules: published } of entry.definition) {
+    const rules = rulesOf(entry, path, published)
+    const [head, ...rest] = path.split('.')
+    const required = rest.length === 0 ? requiredByShape(control, rules) : NESTED_REQUIRED[head] === rest.join('.')
+    const schema = valueSchema(domain, control, rules, required)
+    if (rest.length === 0) top[head] = required ? schema : schema.exactOptional()
+    else nested[head] = { ...nested[head], [rest.join('.')]: required ? schema : schema.exactOptional() }
+    definitionKeys.push({ key: path, control, domain, required: requiredByShape(control, rules) })
+    definitionConditions.push({ key: path, control, rules })
+  }
+  for (const [head, shape] of Object.entries(nested)) top[head] = z.strictObject(shape).exactOptional()
+
+  const definition = z.strictObject(top).superRefine((value, ctx) => {
+    for (const issue of conditionalIssues(entry, definitionConditions, value, value)) {
+      ctx.addIssue({ code: 'custom', path: [...issue.path], message: issue.message })
+    }
+  })
+
+  const credentialKeys: FormKey[] = []
+  const credentialConditions: ConditionalKey[] = []
+  const credentialShape: Record<string, z.ZodType> = {}
+  for (const { key, control, rules: published } of entry.credentials) {
+    if (NOT_OFFERED_CREDENTIAL_KEYS.has(key)) continue
+    const rules = rulesOf(entry, key, published)
+    const required = requiredByShape(control, rules)
+    const schema = textSchema(control, rules, required, false)
+    credentialShape[key] = required ? schema : schema.exactOptional()
+    credentialKeys.push({ key, control, required })
+    credentialConditions.push({ key, control, rules })
+  }
+  const paired = 'sslClientCert' in credentialShape && 'sslClientKey' in credentialShape
+  const credential = z.strictObject(credentialShape).superRefine((value, ctx) => {
+    if (!paired || (value.sslClientCert === undefined) === (value.sslClientKey === undefined)) return
+    const missing = value.sslClientCert === undefined ? 'sslClientCert' : 'sslClientKey'
+    ctx.addIssue({ code: 'custom', path: [missing], message: 'A TLS client certificate and its key are given together' })
+  })
+
+  const guidance = LEAST_PRIVILEGE_GUIDANCE[entry.id]
+  return {
+    id: entry.id,
+    label: entry.displayName,
+    entry,
+    definition: definition as unknown as z.ZodType<ConnectionDefinition>,
+    credential: credential as unknown as z.ZodType<CredentialSet>,
+    credentialIssues: (definitionValue, credentialValue) =>
+      conditionalIssues(entry, credentialConditions, definitionValue, credentialValue),
+    form: { definition: definitionKeys, credentials: credentialKeys },
+    ...(guidance === undefined ? {} : { guidance }),
+  }
+}
+
+const SPECS = new Map<string, EngineSpec>()
+
+/** The spec of a governable engine, built once; any other id throws. */
+export function engineSpec(id: string): EngineSpec {
+  let spec = SPECS.get(id)
+  if (spec === undefined) {
+    spec = buildEngineSpec(governableEngine(id))
+    SPECS.set(id, spec)
+  }
+  return spec
 }
 
 export function isEngineId(value: string): value is EngineId {
-  return (ENGINE_IDS as readonly string[]).includes(value)
+  return isGovernableEngineId(value)
 }
 
+export { engineDisplayName } from '@/shared/lib/engine-catalog/catalog'
 export { hostSummary } from '@/shared/lib/connection-host-summary'

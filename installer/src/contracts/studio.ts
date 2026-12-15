@@ -246,7 +246,7 @@ export const STUDIO_ENV: Readonly<Record<StudioEnvKey, EnvDescriptor>> = {
     required: "optional",
     secret: false,
     producer: "installer",
-    value: "postgres,mysql,mssql,oracle,mongodb,redis",
+    value: "bigquery,cassandra,clickhouse,couchbase,databend,db2,druid,elasticsearch,etcd,firebird,firestore,influxdb,influxdb3,kafka,kubernetes,libsql,milvus,modbus,mongodb,mqtt,mssql,mtconnect,mysql,neo4j,netconf,opcua,opensearch,oracle,oxia,postgres,prometheus,qdrant,rabbitmq,redis,s3,snmp,snowflake,spark,sparkplug,trino,weaviate",
     when: "always",
   },
   GOVERNANCE_INSTANCE_ID: {

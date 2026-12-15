@@ -1,4 +1,3 @@
-import type { EngineId } from '../../../src/features/connections/lib/engines'
 import type { CredentialSet } from '../../../src/shared/lib/sealing/lsb1'
 
 /**
@@ -9,7 +8,8 @@ import type { CredentialSet } from '../../../src/shared/lib/sealing/lsb1'
 export interface SeedConnection {
   tenantSlug: string
   name: string
-  engine: EngineId
+  /** A governable engine of the catalog, which seed-connections.test.ts checks with the definition and credentials. */
+  engine: string
   environment: 'production' | 'staging' | 'development' | 'local' | 'other'
   definition: Record<string, unknown>
   readCredential: CredentialSet

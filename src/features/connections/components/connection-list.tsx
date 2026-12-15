@@ -17,7 +17,7 @@ import {
 } from '@/shared/components/ui/dialog'
 import { useAction } from '@/shared/hooks/use-action'
 import { deleteDatabaseConnection } from '../actions/delete-database-connection'
-import { ENGINES, isEngineId } from '../lib/engines'
+import { engineDisplayName } from '../lib/engines'
 import { PageHeader } from '@/shared/components/composed/page-header'
 import { DataTable, SortableHeader } from '@/shared/components/composed/data-table'
 import { EmptyState } from '@/shared/components/composed/empty-state'
@@ -33,10 +33,6 @@ export interface ConnectionListItem {
   active: boolean
   hasWriteCredential: boolean
   createdAt: string
-}
-
-function engineLabel(engine: string): string {
-  return isEngineId(engine) ? ENGINES[engine].label : engine
 }
 
 /** The id of the text that tells why New Connection is disabled. */
@@ -93,7 +89,7 @@ export function ConnectionList({ connections, canCreate, canDelete, createRefusa
       accessorKey: 'engine',
       header: 'Engine',
       cell: ({ row }) => (
-        <Badge variant="secondary">{engineLabel(row.original.engine)}</Badge>
+        <Badge variant="secondary">{engineDisplayName(row.original.engine)}</Badge>
       ),
     },
     {

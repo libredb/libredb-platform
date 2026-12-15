@@ -183,15 +183,15 @@ variables:
     secret: false
     producer: default
     value: "120000"
-  # Studio 2.x admits no engine while it is unset, so every governed row would be skipped as ENGINE_NOT_ALLOWED:
-  # the engines Platform offers, ENGINE_IDS of src/features/connections/lib/engines.ts, which engines.test.ts holds
-  # equal to this value.
+  # Studio 2.x admits no engine while it is unset, so every governed row would be skipped as ENGINE_NOT_ALLOWED, and
+  # refuses to start on an engine no installed package serves: the governable engines of the pinned Studio's engine
+  # catalog, ENGINE_IDS of src/features/connections/lib/engines.ts, which engines.test.ts holds equal to this value.
   - name: GOVERNANCE_ALLOWED_ENGINES
     apps: [studio]
     required: optional
     secret: false
     producer: installer
-    value: postgres,mysql,mssql,oracle,mongodb,redis
+    value: bigquery,cassandra,clickhouse,couchbase,databend,db2,druid,elasticsearch,etcd,firebird,firestore,influxdb,influxdb3,kafka,kubernetes,libsql,milvus,modbus,mongodb,mqtt,mssql,mtconnect,mysql,neo4j,netconf,opcua,opensearch,oracle,oxia,postgres,prometheus,qdrant,rabbitmq,redis,s3,snmp,snowflake,spark,sparkplug,trino,weaviate
   - name: GOVERNANCE_INSTANCE_ID
     apps: [studio]
     required: governance

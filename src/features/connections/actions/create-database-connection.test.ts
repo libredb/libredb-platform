@@ -374,6 +374,47 @@ describe('createDatabaseConnection', () => {
     expect(tables.adminAction).toEqual([])
   })
 
+  it('creates a connection of an engine the catalog adds, and a redis sentinel connection with its sentinel password sealed', async () => {
+    const clickhouse = await createDatabaseConnection(
+      input({ engine: 'clickhouse', definition: { host: 'ch.internal', port: 8123 }, readCredential: { user: 'reader' } }),
+    )
+    expect(clickhouse.success).toBe(true)
+
+    const sentinel = { topology: 'sentinel', masterName: 'mymaster', sentinelNodes: 'sentinel-0:26379' }
+    const redis = await createDatabaseConnection(
+      input({
+        name: 'Cache',
+        engine: 'redis',
+        definition: sentinel,
+        readCredential: { user: 'reader', password: 'read-pass', sentinelPassword: 'sentinel-pass' },
+      }),
+    )
+    expect(redis.success).toBe(true)
+    expect(tables.databaseConnection.map((row) => [row.engine, row.definition])).toEqual([
+      ['clickhouse', { host: 'ch.internal', port: 8123 }],
+      ['redis', sentinel],
+    ])
+  })
+
+  it('refuses an engine Platform does not offer, and a credential key its engine does not read under the definition', async () => {
+    const sqlite = await createDatabaseConnection(input({ engine: 'sqlite', definition: { database: '/data/app.db' } }))
+    expect(sqlite).toEqual({ success: false, error: 'Validation failed', fieldErrors: { engine: ['must be an engine Platform offers'] } })
+
+    const standalone = await createDatabaseConnection(
+      input({
+        engine: 'redis',
+        definition: { host: 'cache.internal' },
+        readCredential: { user: 'reader', password: 'read-pass', sentinelPassword: 'sentinel-pass' },
+      }),
+    )
+    expect(standalone).toEqual({
+      success: false,
+      error: 'Validation failed',
+      fieldErrors: { 'readCredential.sentinelPassword': [expect.stringContaining('Sentinel password is read only when')] },
+    })
+    expect(tables.databaseConnection).toEqual([])
+  })
+
   it('refuses a definition the engine does not admit and a caller without connection.create', async () => {
     const invalid = await createDatabaseConnection(input({ definition: { host: 'db.internal', password: 'p' } }))
     expect(invalid).toEqual({
