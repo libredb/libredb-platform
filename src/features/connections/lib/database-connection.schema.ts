@@ -1,19 +1,21 @@
 /**
- * The inputs of the connection actions. A definition and a credential set are checked against the schemas of
- * their engine in engines.ts: by the create schema, which knows the engine, and by parseEngineFields for an update,
- * whose engine may be the stored one. Every refusal names its field, such as `definition.database`, and never a value.
+ * The inputs of the connection actions. A definition and a credential set are checked against the schemas engines.ts
+ * builds for their engine from the engine catalog: by the create schema, which knows the engine, and by
+ * parseEngineFields for an update, whose engine and definition may be the stored ones. Every refusal names its field,
+ * such as `definition.database`, and never a value.
  *
  * Nothing here runs only on the server, so the connection form can validate with the same schemas.
  */
 import { z } from 'zod'
 import { ValidationError } from '@/shared/lib/errors'
 import type { CredentialSet } from '@/shared/lib/sealing/lsb1'
-import { ENGINE_IDS, ENGINES, isEngineId, type ConnectionDefinition, type EngineId } from './engines'
+import { ENGINE_IDS, engineSpec, isEngineId, type ConnectionDefinition, type EngineId } from './engines'
 
 /** The environments a connection may name, as bridge.connections_v1 publishes them. */
 export const CONNECTION_ENVIRONMENTS = ['production', 'staging', 'development', 'local', 'other'] as const
 
 const READ_ONLY_CONFIRMATION = 'Confirm that the read credential can only read'
+const ENGINE_REFUSAL = 'must be an engine Platform offers'
 
 const name = z.string().trim().min(1, 'Name is required').max(128)
 const environment = z.enum(CONNECTION_ENVIRONMENTS).nullable()
@@ -23,9 +25,10 @@ const readOnlyConfirmed = z.literal(true, { error: READ_ONLY_CONFIRMATION })
 // The keys and values are the engine's to check.
 const jsonObject = z.record(z.string(), z.unknown())
 
-function createInput<E extends EngineId>(engine: E) {
-  const spec = ENGINES[engine]
-  return z.strictObject({
+function createInput(engine: EngineId) {
+  const spec = engineSpec(engine)
+  return z
+    .strictObject({
     engine: z.literal(engine),
     name,
     environment: environment.optional(),
@@ -37,21 +40,25 @@ function createInput<E extends EngineId>(engine: E) {
     readCredential: spec.credential,
     writeCredential: spec.credential.optional(),
     readOnlyConfirmed,
-  })
+    })
+    .superRefine((input, ctx) => {
+      for (const level of ['readCredential', 'writeCredential'] as const) {
+        const credential = input[level]
+        if (credential === undefined) continue
+        for (const issue of spec.credentialIssues(input.definition, credential)) {
+          ctx.addIssue({ code: 'custom', path: [level, ...issue.path], message: issue.message })
+        }
+      }
+    })
 }
+
+const [FIRST_ENGINE, ...OTHER_ENGINES] = ENGINE_IDS
 
 /** A new connection: its engine decides which definition and credential keys it may carry. */
 export const createDatabaseConnectionSchema = z.discriminatedUnion(
   'engine',
-  [
-    createInput('postgres'),
-    createInput('mysql'),
-    createInput('mssql'),
-    createInput('oracle'),
-    createInput('mongodb'),
-    createInput('redis'),
-  ],
-  { error: `must be one of ${ENGINE_IDS.join(', ')}` },
+  [createInput(FIRST_ENGINE), ...OTHER_ENGINES.map(createInput)],
+  { error: ENGINE_REFUSAL },
 )
 
 /**
@@ -67,7 +74,7 @@ export const updateDatabaseConnectionSchema = z
     color: color.optional(),
     mcpEnabled: z.boolean().optional(),
     active: z.boolean().optional(),
-    engine: z.enum(ENGINE_IDS).optional(),
+    engine: z.enum(ENGINE_IDS, { error: ENGINE_REFUSAL }).optional(),
     definition: jsonObject.optional(),
     readCredential: jsonObject.optional(),
     writeCredential: jsonObject.optional(),
@@ -111,17 +118,19 @@ export interface EngineFields {
 
 /**
  * Checks the definition and credentials that `input` sets against the schemas of `engine`, and returns them as the
- * schemas emit them. Throws a ValidationError with the issues of every refused field, or naming `engine` when Platform
- * does not offer it.
+ * schemas emit them. A credential is checked under the definition `input` sets, or else `storedDefinition`, because
+ * the engine reads some credential keys only under a value of the definition. Throws a ValidationError with the issues
+ * of every refused field, or naming `engine` when Platform does not offer it.
  */
 export function parseEngineFields(
   engine: string,
   input: { definition?: unknown; readCredential?: unknown; writeCredential?: unknown },
+  storedDefinition: ConnectionDefinition = {},
 ): EngineFields {
   if (!isEngineId(engine)) {
-    throw new ValidationError({ engine: [`must be one of ${ENGINE_IDS.join(', ')}`] })
+    throw new ValidationError({ engine: [ENGINE_REFUSAL] })
   }
-  const spec = ENGINES[engine]
+  const spec = engineSpec(engine)
   const fieldErrors: Record<string, string[]> = {}
 
   function parse<T>(field: string, schema: z.ZodType<T>, value: unknown): T | undefined {
@@ -139,6 +148,15 @@ export function parseEngineFields(
     definition: parse('definition', spec.definition, input.definition),
     readCredential: parse('readCredential', spec.credential, input.readCredential),
     writeCredential: parse('writeCredential', spec.credential, input.writeCredential),
+  }
+  const definition = fields.definition ?? (input.definition === undefined ? storedDefinition : undefined)
+  for (const level of ['readCredential', 'writeCredential'] as const) {
+    const credential = fields[level]
+    if (credential === undefined || definition === undefined) continue
+    for (const issue of spec.credentialIssues(definition, credential)) {
+      const path = [level, ...issue.path].join('.')
+      fieldErrors[path] = [...(fieldErrors[path] ?? []), issue.message]
+    }
   }
   if (Object.keys(fieldErrors).length > 0) throw new ValidationError(fieldErrors)
   return fields

@@ -5,7 +5,7 @@ import { NotFoundError } from '@/shared/lib/errors'
 import { isSelfHosted } from '@/shared/lib/deployment'
 import { DatabaseConnectionRepository } from '@/features/connections/lib/database-connection.repository'
 import { requireSealKey } from '@/features/connections/lib/credential-sealing'
-import { ENGINES, isEngineId } from '@/features/connections/lib/engines'
+import { engineDisplayName } from '@/features/connections/lib/engines'
 import { ConnectionForm } from '@/features/connections/components/connection-form'
 import { ConnectionAccessPanel, loadConnectionAccess } from '@/features/connections'
 
@@ -40,7 +40,7 @@ export default async function ConnectionDetailPage({
   const canEdit = user.permissions.includes(PERMISSIONS.CONNECTION_EDIT)
   // Grants name Keycloak users, so the access panel exists where Platform reads the Keycloak directory.
   const access = canEdit && isSelfHosted() ? await loadConnectionAccess(user, tenantId, connection) : null
-  const engineLabel = isEngineId(connection.engine) ? ENGINES[connection.engine].label : connection.engine
+  const engineLabel = engineDisplayName(connection.engine)
 
   return (
     <div className="p-6 space-y-8">

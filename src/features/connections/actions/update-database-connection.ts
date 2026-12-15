@@ -46,11 +46,16 @@ export const updateDatabaseConnection = safeAction(
       input.writeCredential !== undefined
     // A new engine is checked against the stored definition unless a new definition comes with it.
     const fields = touchesEngineFields
-      ? parseEngineFields(engine, {
-          definition: input.definition ?? (engineChanged ? current.definition : undefined),
-          readCredential: input.readCredential,
-          writeCredential: input.writeCredential,
-        })
+      ? parseEngineFields(
+          engine,
+          {
+            definition: input.definition ?? (engineChanged ? current.definition : undefined),
+            readCredential: input.readCredential,
+            writeCredential: input.writeCredential,
+          },
+          // A credential alone is checked under the stored definition it is sealed for.
+          current.definition,
+        )
       : {}
     const definition = fields.definition ?? current.definition
     // The stored definition sent again, in any key order, is no change.

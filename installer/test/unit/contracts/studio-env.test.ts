@@ -15,6 +15,11 @@ const inputs: StudioEnvInputs = {
   },
 };
 
+// The governable engines of the pinned Studio's engine catalog, which the app's engines.test.ts holds equal to
+// STUDIO_ENV.GOVERNANCE_ALLOWED_ENGINES.
+const ALLOWED_ENGINES =
+  "bigquery,cassandra,clickhouse,couchbase,databend,db2,druid,elasticsearch,etcd,firebird,firestore,influxdb,influxdb3,kafka,kubernetes,libsql,milvus,modbus,mongodb,mqtt,mssql,mtconnect,mysql,neo4j,netconf,opcua,opensearch,oracle,oxia,postgres,prometheus,qdrant,rabbitmq,redis,s3,snmp,snowflake,spark,sparkplug,trino,weaviate";
+
 const GOVERNANCE_REQUIRED = new Set(["always", "oidc", "governance", "internal-ca"]);
 
 describe("renderStudioEnv", () => {
@@ -36,7 +41,7 @@ describe("renderStudioEnv", () => {
   });
 
   test("names the engines Studio admits, because Studio 2.x admits none while GOVERNANCE_ALLOWED_ENGINES is unset", () => {
-    expect(renderStudioEnv(desiredFixture(), inputs).GOVERNANCE_ALLOWED_ENGINES).toBe("postgres,mysql,mssql,oracle,mongodb,redis");
+    expect(renderStudioEnv(desiredFixture(), inputs).GOVERNANCE_ALLOWED_ENGINES).toBe(ALLOWED_ENGINES);
   });
 
   test("writes the governance values of contracts/env-inventory.yaml", () => {
@@ -64,7 +69,7 @@ describe("renderStudioEnv", () => {
       GOVERNANCE_POSTGRES_URL: url,
       GOVERNANCE_POSTGRES_SCHEMA: "bridge",
       GOVERNANCE_PRIVATE_KEYS_FILE: "/etc/libredb/governance/keyring.json",
-      GOVERNANCE_ALLOWED_ENGINES: "postgres,mysql,mssql,oracle,mongodb,redis",
+      GOVERNANCE_ALLOWED_ENGINES: ALLOWED_ENGINES,
       GOVERNANCE_INSTANCE_ID: "libredb-studio",
       NODE_EXTRA_CA_CERTS: "/etc/libredb/ca/ca.crt",
       NO_PROXY:

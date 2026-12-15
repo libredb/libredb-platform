@@ -233,8 +233,8 @@ studio:
   governance:
     enabled: true
     postgresSchema: bridge
-    # -- The engines Platform offers, as the installer writes them: Studio admits no engine while this is empty.
-    allowedEngines: postgres,mysql,mssql,oracle,mongodb,redis
+    # -- The engines Platform offers, the governable engines of the pinned Studio's catalog, as the installer writes them: Studio admits no engine while this is empty.
+    allowedEngines: bigquery,cassandra,clickhouse,couchbase,databend,db2,druid,elasticsearch,etcd,firebird,firestore,influxdb,influxdb3,kafka,kubernetes,libsql,milvus,modbus,mongodb,mqtt,mssql,mtconnect,mysql,neo4j,netconf,opcua,opensearch,oracle,oxia,postgres,prometheus,qdrant,rabbitmq,redis,s3,snmp,snowflake,spark,sparkplug,trino,weaviate
   secrets:
     # -- Written by the bootstrap job; keep this name.
     existingSecret: libredb-studio-env
