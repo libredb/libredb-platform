@@ -7,6 +7,11 @@ import { connectOwner, connectPlatform, connectStudio, connectSuperuser } from '
 import { createFreshDatabase } from './fresh-database'
 import { BRIDGE_CHANNEL, listenBridge, type BridgeListener } from './listen'
 import { expectSqlState } from './sqlstate'
+import { createDatabaseConnectionSchema } from '../../src/features/connections/lib/database-connection.schema'
+import { ENGINE_CATALOG, type CatalogEntry, type ValueDomain } from '../../src/shared/lib/engine-catalog/catalog'
+import { canonicalDefinition } from '../../src/shared/lib/sealing/jcs'
+import { PLAINTEXT_KEYS, sealSecret } from '../../src/shared/lib/sealing/lsb1'
+import { minimalConnection } from '../fixtures/governance/engine-samples'
 
 const INSUFFICIENT_PRIVILEGE = '42501'
 const CHECK_VIOLATION = '23514'
@@ -717,4 +722,85 @@ describe('bridge contract v1 conforms to the vendored Studio manifest', () => {
       await listener.close()
     }
   })
+
+  it('a connection of every governable engine, as Platform writes it, is one Studio row admission admits up to the envelope', async () => {
+    // A published test key of Studio's lsb1 vectors, which protects nothing, and its fixed ephemeral key, so each
+    // envelope can be sealed again from what bridge.connections_v1 serves and compared byte for byte: only an envelope
+    // sealed for that id, level, engine and definition has those bytes. Platform never opens an envelope, so Studio
+    // opening it is shown by Phase 3's sandbox, not here.
+    const vectors = JSON.parse(readFileSync(path.join(__dirname, '..', 'fixtures', 'governance', 'lsb1-vectors.json'), 'utf8'))
+    const key = vectors.vectors.find((vector: { id: string }) => vector.id === 'canary')
+    const publicKey = Buffer.from(key.recipientPublicKey, 'base64url')
+    const ephemeralPrivateKey = Buffer.from(key.ephemeralPrivateKey, 'base64url')
+    const governable = (manifest as unknown as { engines: CatalogEntry[] }).engines.filter((entry) => entry.governable)
+    expect(governable.map((entry) => entry.id)).toEqual(ENGINE_CATALOG.filter((entry) => entry.governable).map((entry) => entry.id))
+
+    for (const entry of governable) {
+      const sample = minimalConnection(entry)
+      const parsed = createDatabaseConnectionSchema.safeParse({
+        engine: entry.id,
+        name: `Conformance ${entry.displayName}`,
+        definition: sample.definition,
+        readCredential: sample.credential,
+        readOnlyConfirmed: true,
+      })
+      expect(parsed.success, `${entry.id} ${JSON.stringify(parsed.error?.issues)}`).toBe(true)
+      const { definition, readCredential } = parsed.data!
+      const id = randomUUID()
+      const binding = { connectionId: id, level: 'read' as const, engine: entry.id, definition }
+      const readSecret = sealSecret({ ...binding, plaintext: readCredential }, publicKey, { ephemeralPrivateKey })
+      await platform.query(
+        `INSERT INTO platform.database_connections (id, "tenantId", name, engine, definition, "readSecret", "createdById")
+         VALUES ($1, $2, $3, $4, $5, $6, $7)`,
+        [id, TENANT_ID, `Conformance ${entry.displayName}`, entry.id, definition, readSecret, USER_ID],
+      )
+
+      const { rows } = await studio.query(`${statement('snapshot.connections').sql} WHERE connection_id = $1`, [id])
+      expect(rows, entry.id).toHaveLength(1)
+      const [row] = rows
+      expect(row.engine, entry.id).toBe(entry.id)
+      // Step 4: only definition keys of the engine's entry, each in its domain; step 3: the server-level field is set.
+      expect(definitionFaults(entry, row.definition), entry.id).toEqual([])
+      if (entry.serverLevelField !== null) expect(row.definition[entry.serverLevelField], entry.id).toEqual(expect.stringMatching(/\S/))
+      // Step 5: the credential holds only plaintext keys and the engine's own credential keys, all text.
+      const admitted = new Set<string>([...PLAINTEXT_KEYS, ...entry.credentials.map(({ key: own }) => own)])
+      for (const [credentialKey, value] of Object.entries(readCredential)) {
+        expect(admitted.has(credentialKey), `${entry.id} ${credentialKey}`).toBe(true)
+        expect(typeof value, `${entry.id} ${credentialKey}`).toBe('string')
+      }
+      // The envelope is bound to the row as Studio reads it.
+      expect(canonicalDefinition(row.definition), entry.id).toBe(canonicalDefinition(definition))
+      const resealed = sealSecret(
+        { connectionId: row.connection_id, level: 'read', engine: row.engine, definition: row.definition, plaintext: readCredential },
+        publicKey,
+        { ephemeralPrivateKey },
+      )
+      expect(row.read_secret, entry.id).toBe(resealed)
+    }
+  })
 })
+
+// The leaves of a definition that Studio's row admission step 4 refuses for the engine, as `path: reason`.
+function definitionFaults(entry: CatalogEntry, definition: Record<string, unknown>, prefix = ''): string[] {
+  return Object.entries(definition).flatMap(([key, value]) => {
+    const keyPath = `${prefix}${key}`
+    if (typeof value === 'object' && value !== null && !Array.isArray(value)) {
+      const nested = entry.definition.some(({ path: other }) => other.startsWith(`${keyPath}.`))
+      return nested ? definitionFaults(entry, value as Record<string, unknown>, `${keyPath}.`) : [`${keyPath}: not an object key`]
+    }
+    const declared = entry.definition.find(({ path: other }) => other === keyPath)
+    if (declared === undefined) return [`${keyPath}: not a definition key`]
+    return inDomain(declared.domain, value) ? [] : [`${keyPath}: outside its domain`]
+  })
+}
+
+function inDomain(domain: ValueDomain, value: unknown): boolean {
+  switch (domain.type) {
+    case 'string':
+      return typeof value === 'string' && (domain.enum === undefined || domain.enum.includes(value))
+    case 'integer':
+      return Number.isSafeInteger(value) && (value as number) >= domain.minimum && (value as number) <= domain.maximum
+    case 'boolean':
+      return typeof value === 'boolean'
+  }
+}
