@@ -8,8 +8,8 @@
     },
     "studio": {
       "repository": "ghcr.io/libredb/libredb-studio",
-      "version": "2.2.0",
-      "digest": "sha256:16304b9f04f15b36c7bc5000903dd83b639bd9a2c8e62d82cd554d84483b3f1b"
+      "version": "2.3.0",
+      "digest": "sha256:e589ab414459339d003a4a12df021d7a3de4cd38be2de49df897316190f4eacf"
     },
     "keycloak": {
       "repository": "quay.io/keycloak/keycloak",
@@ -29,9 +29,9 @@
   },
   "studioChart": {
     "name": "libredb-studio",
-    "version": "0.1.130",
+    "version": "0.1.133",
     "repository": "https://libredb.org/libredb-studio/",
-    "sha256": "e3b2b6491bac524029dd3e429fd72daca84d8e6f29e9fde20d44fdf6004ee5ec"
+    "sha256": "6100467a5cef8828bd143221d40ad91b1a7c21f37a2b02358e6f01845daa87f0"
   },
   "minimums": {
     "dockerEngine": "28.0.0",
@@ -40,7 +40,7 @@
   },
   "studio": {
     "logoutHintVerified": true,
-    "reportedVersion": "2.2.0"
+    "reportedVersion": "2.3.0"
   },
   "contracts": {
     "platformPublishes": [1],

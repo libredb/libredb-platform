@@ -327,10 +327,17 @@ describe('the engines Platform offers', () => {
     expect(issuePaths(s3.safeParse({ user: 'a=bc' }))).toEqual(['user'])
   })
 
+  it('refuses a definition that names no host while its form shows the host, as Studio skips such a row', () => {
+    const takesHost = ENGINE_IDS.filter(engine => engineSpec(engine).form.definition.some(({ key }) => key === 'host'))
+    expect(takesHost.length).toBeGreaterThan(30)
+    for (const engine of takesHost) {
+      expect(issuePaths(engineSpec(engine).definition.safeParse({})), engine).toContain('host')
+    }
+  })
+
   it("drops every check of the six hand-written engines that Studio's admission does not make", () => {
     // Studio admits each of these rows: no published rule, no seed check of the engine's package refuses them.
     const admittedNow: [string, Values][] = [
-      ['postgres', { database: 'orders' }],
       ['mysql', { host: 'db.internal' }],
       ['mssql', { host: 'db.internal', instanceName: '1bad' }],
       ['oracle', { host: 'db.internal' }],
@@ -433,7 +440,7 @@ describe('the rules a catalog entry publishes', () => {
 })
 
 describe('the engines Studio admits in an install', () => {
-  // Studio 2.x admits no engine while GOVERNANCE_ALLOWED_ENGINES is unset and refuses to start on an engine no
+  // Studio refuses to start while GOVERNANCE_ALLOWED_ENGINES is unset and on an engine no
   // installed package serves, so the installer writes exactly the governable engines of the pinned Studio's catalog,
   // and the chart passes the same value: installer/test/unit/kubernetes/chart.test.ts holds the chart's Studio env
   // equal to the installer's renderStudioEnv.
