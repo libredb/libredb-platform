@@ -105,6 +105,9 @@ const epochSeconds = z.int().min(0).max(LAST_EPOCH_SECOND)
  */
 const HOSTNAME = /^(?=.{1,253}$)[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)*$/
 
+/** The longest customer name, in UTF-16 code units. */
+const MAX_CUSTOMER_LENGTH = 200
+
 /**
  * A version 1 payload. Lengths count UTF-16 code units, as JavaScript strings do. A field the format does not name makes
  * the payload invalid, so a later format needs a new version.
@@ -113,7 +116,11 @@ const payloadSchema: z.ZodType<LicensePayload> = z
   .strictObject({
     v: z.literal(1),
     id: z.string().regex(/^[A-Za-z0-9._-]{1,64}$/),
-    customer: z.string().min(1).max(200),
+    // Not `max`: zod counts characters since 4.5, where the format counts code units.
+    customer: z
+      .string()
+      .min(1)
+      .refine((customer) => customer.length <= MAX_CUSTOMER_LENGTH),
     adminSeats: z.int().min(0).max(100_000),
     userSeats: z.int().min(0).max(1_000_000),
     issuedAt: epochSeconds,

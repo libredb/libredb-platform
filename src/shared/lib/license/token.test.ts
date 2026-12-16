@@ -110,6 +110,7 @@ describe('verifyLicenseToken', () => {
       ['the most seats', { ...PAYLOAD, adminSeats: 100_000, userSeats: 1_000_000 }],
       ['the shortest id and customer', { ...PAYLOAD, id: 'a', customer: 'C' }],
       ['the longest id and customer', { ...PAYLOAD, id: 'A'.repeat(64), customer: 'C'.repeat(200) }],
+      ['a customer of 200 code units in 100 characters', { ...PAYLOAD, customer: '\u{1D518}'.repeat(100) }],
       ['every character an id may hold', { ...PAYLOAD, id: 'AZaz09._-' }],
       ['20 hosts', { ...PAYLOAD, hosts: [HOST, ...Array.from({ length: 19 }, (_, n) => `host-${n}.example.com`)] }],
       [
@@ -266,6 +267,7 @@ describe('verifyLicenseToken', () => {
       ['an id with a letter outside ASCII', { ...PAYLOAD, id: 'LİC-1' }],
       ['an empty customer', { ...PAYLOAD, customer: '' }],
       ['a customer of 201 characters', { ...PAYLOAD, customer: 'C'.repeat(201) }],
+      ['a customer of 201 code units in 101 characters', { ...PAYLOAD, customer: `${'\u{1D518}'.repeat(100)}C` }],
       ['an empty host list', { ...PAYLOAD, hosts: [] }],
       ['21 hosts', { ...PAYLOAD, hosts: [HOST, ...Array.from({ length: 20 }, (_, n) => `host-${n}.example.com`)] }],
       ['an uppercase host', { ...PAYLOAD, hosts: ['Platform.example.com'] }],
