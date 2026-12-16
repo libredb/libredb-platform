@@ -21,7 +21,8 @@ updates:
         patterns: ["*"]
 
   # Dependabot has no security updates for Bun, so weekly version updates bring the installer's fixes.
-  # A zod update also needs `bun run build:helm-jobs`, which installer/test/unit/kubernetes/bundle.test.ts checks.
+  # An update of a package the chart's jobs import, such as zod or @peculiar/x509, also needs `bun run build:helm-jobs`,
+  # which installer/test/unit/kubernetes/bundle.test.ts checks.
   - package-ecosystem: "bun"
     directory: "/installer"
     schedule:
