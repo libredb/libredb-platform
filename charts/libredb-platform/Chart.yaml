@@ -32,15 +32,21 @@ maintainers:
 annotations:
   artifacthub.io/category: database
   artifacthub.io/license: Elastic-2.0
-  artifacthub.io/containsSecurityUpdates: "false"
+  artifacthub.io/containsSecurityUpdates: "true"
   artifacthub.io/changes: |
     - kind: changed
-      description: "LibreDB Studio 2.3.0 from the Studio chart 0.1.133, and LibreDB Platform stays at 1.3.0"
+      description: "LibreDB Platform 1.4.0, which manages every engine LibreDB Studio can govern, and LibreDB Studio 2.3.0 from the Studio chart 0.1.133"
+    - kind: changed
+      description: "The upgrade refuses to start while a Studio 1.x still runs, so stop Studio first as docs/deploy/upgrade-1.4.md describes"
+    - kind: added
+      description: "platform.studioStoredCredentials seals the credentials in Studio's own store in the new form, once you no longer plan to go back to 1.3.1"
+    - kind: security
+      description: "LibreDB Platform 1.4.0 updates its dependencies"
     - kind: fixed
       description: "studio.governance.allowedEngines names the governable engines of the pinned Studio's catalog, which Studio 2.x needs to admit any governed connection"
   artifacthub.io/images: |
     - name: libredb-platform
-      image: ghcr.io/libredb/libredb-platform:1.3.0@sha256:e53ca9b82e337bb995a575ac4082de3da092d33c098a020a13292584fbc49ea9
+      image: ghcr.io/libredb/libredb-platform:1.4.0@sha256:42d766999203778abccfc205035f045f8fa373f27fec7b0b934c8976f725274a
     - name: libredb-studio
       image: ghcr.io/libredb/libredb-studio:2.3.0@sha256:e589ab414459339d003a4a12df021d7a3de4cd38be2de49df897316190f4eacf
     - name: postgres

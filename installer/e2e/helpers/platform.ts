@@ -261,19 +261,19 @@ export async function createConnection(page: Page, connection: PostgresConnectio
   await page.goto("/connections/new");
   await page.getByLabel("Name", { exact: true }).fill(connection.name);
   await page.getByLabel("Engine", { exact: true }).selectOption("postgres");
-  await page.getByLabel("Host", { exact: true }).fill(connection.host);
+  await page.getByLabel("Host & Instance", { exact: true }).fill(connection.host);
   await page.getByLabel("Port", { exact: true }).fill(String(connection.port));
-  await page.getByLabel("Database", { exact: true }).fill(connection.database);
-  await page.getByLabel("SSL mode", { exact: true }).selectOption("disable");
+  await page.getByLabel("Database Name", { exact: true }).fill(connection.database);
+  await page.getByLabel("SSL Mode", { exact: true }).selectOption("disable");
 
   const read = page.getByRole("group", { name: "Read credential" });
-  await read.getByLabel("User", { exact: true }).fill(connection.read.user);
+  await read.getByLabel("Username", { exact: true }).fill(connection.read.user);
   await read.getByLabel("Password", { exact: true }).fill(connection.read.password);
   await page.getByLabel(/I confirm that the read credential can only read/).check();
   if (connection.write !== undefined) {
     await page.getByLabel("Write credential", { exact: true }).selectOption("set");
     const write = page.getByRole("group", { name: "New write credential" });
-    await write.getByLabel("User", { exact: true }).fill(connection.write.user);
+    await write.getByLabel("Username", { exact: true }).fill(connection.write.user);
     await write.getByLabel("Password", { exact: true }).fill(connection.write.password);
   }
 
