@@ -4,6 +4,73 @@ entries:
   - annotations:
       artifacthub.io/category: database
       artifacthub.io/changes: |
+        - kind: changed
+          description: "LibreDB Platform 1.4.0, which manages every engine LibreDB Studio can govern, and LibreDB Studio 2.3.0 from the Studio chart 0.1.133"
+        - kind: changed
+          description: "The upgrade refuses to start while a Studio 1.x still runs, so stop Studio first as docs/deploy/upgrade-1.4.md describes"
+        - kind: added
+          description: "platform.studioStoredCredentials seals the credentials in Studio's own store in the new form, once you no longer plan to go back to 1.3.1"
+        - kind: security
+          description: "LibreDB Platform 1.4.0 updates its dependencies"
+        - kind: fixed
+          description: "studio.governance.allowedEngines names the governable engines of the pinned Studio's catalog, which Studio 2.x needs to admit any governed connection"
+      artifacthub.io/containsSecurityUpdates: "true"
+      artifacthub.io/images: |
+        - name: libredb-platform
+          image: ghcr.io/libredb/libredb-platform:1.4.0@sha256:42d766999203778abccfc205035f045f8fa373f27fec7b0b934c8976f725274a
+        - name: libredb-studio
+          image: ghcr.io/libredb/libredb-studio:2.3.0@sha256:e589ab414459339d003a4a12df021d7a3de4cd38be2de49df897316190f4eacf
+        - name: postgres
+          image: docker.io/library/postgres:18.6@sha256:74935e72241653ca55e0414067e6d8763aceb8a810eb51b452253ec3dcfc4336
+        - name: keycloak
+          image: quay.io/keycloak/keycloak:26.8.1@sha256:79c623a22abacf3fe6c00a5fb30f5b7843d717b234033b80995891c06116d244
+        - name: caddy
+          image: docker.io/library/caddy:2.11.7@sha256:685ae3d7c34d9b5f8caeddc5d14051db7bbd88ff1f5a2fa0c16bd8ca328fb7af
+      artifacthub.io/license: Elastic-2.0
+      artifacthub.io/links: |
+        - name: Install guide
+          url: https://github.com/libredb/libredb-platform/blob/main/docs/deploy/install-kubernetes.md
+        - name: Source
+          url: https://github.com/libredb/libredb-platform
+    apiVersion: v2
+    appVersion: 1.4.0
+    created: "2026-12-16T04:03:23.115598796Z"
+    dependencies:
+    - alias: studio
+      condition: studio.enabled
+      name: libredb-studio
+      repository: https://libredb.org/libredb-studio/
+      version: 0.1.133
+    description: 'LibreDB Platform, database access governance, with LibreDB Studio,
+      on Kubernetes, Rancher and OpenShift: Platform, its migrate job, Studio under
+      governance, and optionally a managed PostgreSQL and Keycloak. Source-available
+      under the Elastic License 2.0; every install needs a license from LibreDB.'
+    digest: 1a57708596e5c4233bc6eda4702ab0c96b9f44b1ecc0dc59fabce1ecb4757d17
+    home: https://libredb.org/platform/
+    icon: https://raw.githubusercontent.com/libredb/libredb-studio/main/public/logo.svg
+    keywords:
+    - database
+    - governance
+    - audit
+    - keycloak
+    - kubernetes
+    - openshift
+    - rancher
+    - libredb
+    kubeVersion: '>=1.28.0-0'
+    maintainers:
+    - name: LibreDB
+      url: https://libredb.org
+    name: libredb-platform
+    sources:
+    - https://github.com/libredb/libredb-platform
+    type: application
+    urls:
+    - https://github.com/libredb/libredb-platform/releases/download/installer-v1.4.0/libredb-platform-1.4.0.tgz
+    version: 1.4.0
+  - annotations:
+      artifacthub.io/category: database
+      artifacthub.io/changes: |
         - kind: added
           description: "Mobile app: mobile.enabled creates the public Keycloak client libredb-mobile with PKCE S256 and the access token audiences libredb-studio-api and libredb-platform-api, and turns on Studio's bearer channel and Platform's bearer API for it, as the installer's mobile section does"
         - kind: changed
@@ -251,4 +318,4 @@ entries:
     urls:
     - https://github.com/libredb/libredb-platform/releases/download/installer-v1.1.1/libredb-platform-1.1.1.tgz
     version: 1.1.1
-generated: "2026-10-26T08:12:31.761397142Z"
+generated: "2026-12-16T04:03:23.106991733Z"
