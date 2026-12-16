@@ -99,6 +99,16 @@ describe("renderStudioEnv", () => {
     expect(mobile.OIDC_BEARER_AUDIENCE).not.toBe(mobile.OIDC_CLIENT_ID);
   });
 
+  test("studio.storedCredentials writes the re-seal or the version 2 requirement, never both, and neither by default", () => {
+    const plain = renderStudioEnv(desiredFixture(), inputs);
+    expect(plain.STORAGE_ENCRYPTION_RESEAL).toBeUndefined();
+    expect(plain.STORAGE_ENCRYPTION_REQUIRE_V2).toBeUndefined();
+    const of = (storedCredentials: string) => renderStudioEnv(desiredFixture({ studio: { storedCredentials } }), inputs);
+    expect(of("accept-v1")).toEqual(plain);
+    expect(of("reseal")).toEqual({ ...plain, STORAGE_ENCRYPTION_RESEAL: "true" });
+    expect(of("require-v2")).toEqual({ ...plain, STORAGE_ENCRYPTION_REQUIRE_V2: "true" });
+  });
+
   test("writes HTTPS_PROXY and NODE_USE_ENV_PROXY=1 only when network.httpsProxy is set", () => {
     const plain = renderStudioEnv(desiredFixture(), inputs);
     expect(plain.HTTPS_PROXY).toBeUndefined();
@@ -125,6 +135,8 @@ describe("renderEnv", () => {
     keycloakAdminUrl: false,
     logoutHintVerified: false,
     mobileClient: false,
+    storedCredentialsReseal: false,
+    storedCredentialsRequireV2: false,
     volumeSize: false,
     authSecretPrevious: false,
   };

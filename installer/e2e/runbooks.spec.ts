@@ -422,7 +422,7 @@ test("break-glass: the runbook follows Platform's runtime page and the db-shell 
   ]) {
     expect(page).toContain(`${statement};`);
     expect(runbook).toContain(`${statement};`);
-    const run = `/opt/libredb/bin/${command} -c "${statement.replace("<id>", "$USER_ID")}"`;
+    const run = `/opt/libredb/bin/${command} -c "${statement.replace("<id>", "${USER_ID:?}")}"`;
     expect(blocks.some((block) => block.trim() === run), run).toBe(true);
   }
 });

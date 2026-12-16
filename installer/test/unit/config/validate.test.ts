@@ -6,7 +6,7 @@ import { stringify } from "yaml";
 import { main, type Output } from "../../../src/cli/main";
 import { ExitCode } from "../../../src/cli/exit-codes";
 import { readConfigDocument } from "../../../src/config/load";
-import { ConfigError, findInlineSecrets, parseInstallation } from "../../../src/config/schema";
+import { ConfigError, findInlineSecrets, parseInstallation, STORED_CREDENTIALS } from "../../../src/config/schema";
 
 const root = join(import.meta.dir, "..", "..", "..");
 const fixture = (name: string) => join(root, "test", "fixtures", "configs", name);
@@ -945,5 +945,22 @@ describe("mobile app", () => {
     for (const uri of ["libredb:/oauth2redirect", "http://app.corp.example/cb", "org.libredb.mobile:/*", "https://app.corp.example/cb#x", "not a uri"]) {
       expect(issuesOf(minimal({ mobile: { enabled: true, redirectUri: uri } }))).toEqual([`mobile.redirectUri: ${expected}`]);
     }
+  });
+});
+
+describe("Studio's stored credentials", () => {
+  test("studio.storedCredentials takes the three steps of the re-seal, and the section is absent unless set", () => {
+    expect("studio" in parseInstallation(minimal())).toBe(false);
+    for (const storedCredentials of STORED_CREDENTIALS) {
+      expect(parseInstallation(minimal({ studio: { storedCredentials } })).studio).toEqual({ storedCredentials });
+    }
+  });
+
+  test("refuses any other value, an empty section and an unknown key", () => {
+    expect(issuesOf(minimal({ studio: { storedCredentials: "v2" } }))).toEqual([
+      "studio.storedCredentials: expected accept-v1, reseal or require-v2",
+    ]);
+    expect(issuesOf(minimal({ studio: {} }))).toEqual(["studio.storedCredentials: expected accept-v1, reseal or require-v2"]);
+    expect(issuesOf(minimal({ studio: { storedCredentials: "reseal", version: 2 } }))).toEqual(['studio: Unrecognized key: "version"']);
   });
 });

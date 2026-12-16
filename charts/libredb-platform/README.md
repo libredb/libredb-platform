@@ -86,6 +86,7 @@ When one of them changes, the restart job restarts the workloads that read it, o
 | `mobile.enabled`, `redirectUri`, `postLogoutRedirectUri` | `false`, `org.libredb.mobile:/oauth2redirect`, `org.libredb.mobile:/oauth2redirect` | The LibreDB mobile app: the public client `libredb-mobile` and both apps' bearer settings; see the guide's "The mobile app" |
 | `jobs.backoffLimit`, `activeDeadlineSeconds`, `resources` | `6`, `900` | The chart's jobs |
 | `networkPolicy.enabled` | `true` | PostgreSQL and Keycloak's Admin API reachable only from this release's pods |
+| `platform.studioStoredCredentials` | `accept-v1` | How Studio treats the version 1 credentials in its own store, one upgrade per step: `accept-v1`, `reseal`, then `require-v2`; see the runbook [Studio's stored credentials](../../installer/docs/runbooks/studio-stored-credentials.md) |
 | `platform.sealKeys.issueNew`, `activeKid`, `retire` | `false`, `""`, `[]` | The seal key rotation, one upgrade per step; see the guide's "Rotate secrets and the seal key" |
 | `platform.authSecretPrevious.existingSecret`, `key` | `""`, `auth-secret-previous` | During a rotation of Platform's `AUTH_SECRET`, a Secret with the previous value |
 | `global.compatibility.openshift.adaptSecurityContext` | `auto` | `auto` leaves the pods' uids to OpenShift's SCC when the cluster is OpenShift, `force` always, `disabled` never; Studio reads it too |

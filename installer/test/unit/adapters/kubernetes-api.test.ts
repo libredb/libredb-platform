@@ -53,6 +53,16 @@ describe("KubernetesApi", () => {
     expect(server.calls[0]?.url).toBe("https://10.0.0.1:443/api/v1/namespaces/libredb/secrets/present");
   });
 
+  test("tells a Service that exists from one that does not, and fails when it may not read it", async () => {
+    const server = apiServer({ "libredb-postgres": { data: {}, version: "1" } });
+    const kube = api(server.fetcher);
+    expect(await kube.serviceExists("libredb-postgres")).toBe(true);
+    expect(await kube.serviceExists("gone")).toBe(false);
+    expect(server.calls[0]?.url).toBe("https://10.0.0.1:443/api/v1/namespaces/libredb/services/libredb-postgres");
+    const forbidden = api((async () => Response.json({ message: "forbidden" }, { status: 403 })) as unknown as typeof fetch);
+    await expect(forbidden.serviceExists("libredb-postgres")).rejects.toThrow("answered 403: forbidden");
+  });
+
   test("creates a missing Secret with the job's labels, and replaces it with the version it read", async () => {
     const server = apiServer();
     const kube = api(server.fetcher);

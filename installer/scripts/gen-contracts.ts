@@ -38,6 +38,8 @@ const CONDITIONS = [
   "keycloakAdminUrl",
   "logoutHintVerified",
   "mobileClient",
+  "storedCredentialsReseal",
+  "storedCredentialsRequireV2",
   "volumeSize",
   "authSecretPrevious",
 ] as const;

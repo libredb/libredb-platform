@@ -44,4 +44,4 @@ Platform stores; it outlives `helm uninstall` on purpose, and a lost key cannot 
 
   kubectl -n {{ .Release.Namespace }} get secret libredb-secrets libredb-tls libredb-installer-state -o yaml > libredb-secrets-backup.yaml
 
-A full backup set adds a dump of each database; "Back up and restore" in docs/deploy/install-kubernetes.md has both.
+A full backup set adds a dump of each database, the attachments and the Secrets you made; "Back up and restore" in docs/deploy/install-kubernetes.md has it.

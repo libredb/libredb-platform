@@ -6,7 +6,7 @@
 #
 # It installs the chart, and the browser suite restore.k8s.ts (phase seed) has the first admin connect a target
 # PostgreSQL in a namespace of its own and grant a Keycloak user, who reads the table in Studio. Then it takes the
-# backup set of the guide (the three Secrets and a pg_dump of each database), deletes the installation's namespace,
+# backup set of the guide (the Secrets, a pg_dump of each database and the attachments), deletes the installation's namespace,
 # volumes included, restores the set into a new namespace of the same name and checks the seal keys, the CA, the
 # license and Studio's seal canary; the browser suite (phase verify) then signs the first admin in with the seed's
 # password and TOTP device and has the user read the table again, through the credential sealed before the backup.
@@ -58,10 +58,13 @@ browser seed
 step "the backup set of the guide"
 mkdir -m 0700 "$backup"
 kubectl -n "$namespace" get secret libredb-secrets libredb-tls libredb-installer-state -o yaml > "$backup/secrets.yaml"
+kubectl -n "$namespace" get secret -l '!install.libredb.org/installation' \
+  --field-selector 'type!=helm.sh/release.v1,type!=kubernetes.io/service-account-token' -o json > "$backup/site-secrets.json"
 for db in "${databases[@]}"; do
   kubectl -n "$namespace" exec libredb-postgres-0 -- sh -c \
     'PGPASSWORD="$POSTGRES_PASSWORD" pg_dump -h 127.0.0.1 -U postgres -Fc -d "$1"' sh "$db" > "$backup/$db.dump"
 done
+kubectl -n "$namespace" exec deploy/libredb-platform -- sh -c 'cd /app/uploads && ls -A -I lost+found > /tmp/uploads.list && tar -czf - -T /tmp/uploads.list' > "$backup/uploads.tgz"
 seal=$(secret_hash libredb-secrets 'seal-keys\.json')
 ca=$(secret_hash libredb-tls 'ca\.crt')
 ls -l "$backup" | tail -n +2
@@ -76,20 +79,25 @@ echo "namespace and volumes gone"
 
 step "restore: the Secrets, a new install, then each database while the apps are stopped"
 restricted_namespace "$namespace"
-kubectl -n "$namespace" create -f "$backup/secrets.yaml" >/dev/null
+jq 'del(.items[] | select(.metadata.ownerReferences)) | del(.items[].metadata["uid", "resourceVersion", "creationTimestamp", "managedFields"])' \
+  "$backup/site-secrets.json" > "$backup/site-secrets-to-create.json"
+kubectl -n "$namespace" create -f "$backup/secrets.yaml" -f "$backup/site-secrets-to-create.json" >/dev/null
 install_chart >/dev/null
+for db in "${databases[@]}"; do
+  kubectl -n "$namespace" exec -i libredb-postgres-0 -- pg_restore -f /dev/null < "$backup/$db.dump"
+done
 kubectl -n "$namespace" scale deployment libredb-platform libredb-studio keycloak --replicas=0 >/dev/null
 kubectl -n "$namespace" wait --for=delete pod -l 'app.kubernetes.io/component in (platform,keycloak)' --timeout=180s >/dev/null
 kubectl -n "$namespace" wait --for=delete pod -l app.kubernetes.io/name=studio --timeout=180s >/dev/null
+kubectl -n "$namespace" exec libredb-postgres-0 -- sh -c \
+  'PGPASSWORD="$POSTGRES_PASSWORD" psql -X -q -v ON_ERROR_STOP=1 -h 127.0.0.1 -U postgres -d libredb -c "DROP SCHEMA IF EXISTS platform, bridge, studio CASCADE"'
 for db in "${databases[@]}"; do
   kubectl -n "$namespace" exec -i libredb-postgres-0 -- sh -c \
     'PGPASSWORD="$POSTGRES_PASSWORD" pg_restore -h 127.0.0.1 -U postgres --clean --if-exists --exit-on-error -d "$1"' sh "$db" \
     < "$backup/$db.dump"
 done
-kubectl -n "$namespace" scale deployment libredb-platform libredb-studio keycloak --replicas=1 >/dev/null
-for deploy in libredb-platform libredb-studio keycloak; do
-  kubectl -n "$namespace" rollout status "deploy/$deploy" --timeout=300s >/dev/null
-done
+install_chart >/dev/null
+kubectl -n "$namespace" exec -i deploy/libredb-platform -- tar -C /app/uploads -xzf - < "$backup/uploads.tgz"
 
 step "the restored installation"
 [ "$(secret_hash libredb-secrets 'seal-keys\.json')" = "$seal" ] || fail "the restore changed the seal keys"

@@ -21,6 +21,14 @@ import { Redactor } from "../../../src/log/redact";
 import { INPUT_DIR, WORKLOADS } from "../../../src/kubernetes/names";
 import { deleteCanaryScript, envelopeUsesScript } from "../../../src/secrets/seal-rotation";
 import { SEAL_ENVELOPES_FILE } from "../../../src/kubernetes/bootstrap";
+import {
+  NO_INSTALLATION,
+  SECOND_READ_WAIT_MS,
+  STUDIO_INSTANCES_FILE,
+  STUDIO_WAITED_FILE,
+  studioInstancesScript,
+  UNREACHABLE,
+} from "../../../src/kubernetes/studio-upgrade";
 import { createCa } from "../../../src/tls/ca";
 
 const CHART = join(import.meta.dir, "..", "..", "..", "..", "charts", "libredb-platform");
@@ -149,6 +157,7 @@ describe("the chart's render guards", () => {
     [["keycloak.mode=external", "keycloak.external.baseUrl=https://auth.libredb.test"], "needs keycloak.external.adminSecret"],
     [["keycloak.mode=external", "keycloak.external.baseUrl=https://auth.libredb.test", "keycloak.external.adminSecret=kc"], "needs exactly one of keycloak.external.adminClientId and keycloak.external.adminUser"],
     [["keycloak.mode=external", "keycloak.external.baseUrl=https://auth.libredb.test", "keycloak.external.adminSecret=kc", "keycloak.external.adminUser=a", "keycloak.external.adminClientId=c"], "needs exactly one of"],
+    [["platform.studioStoredCredentials=v2"], "platform.studioStoredCredentials must be accept-v1, reseal or require-v2"],
     [["network.httpsProxy=http://user:secret@proxy.corp:3128"], "network.httpsProxy must not hold credentials"],
     [["network.httpsProxy=HTTP://user:secret@proxy.corp:3128"], "network.httpsProxy must not hold credentials"],
     [["studio.fullnameOverride=studio"], "studio.fullnameOverride must stay libredb-studio"],
@@ -236,10 +245,10 @@ describe("the seal key and AUTH_SECRET rotations", () => {
   const NEW = "fedcba9876543210";
   const podOf = (doc: Doc) => doc.spec.template.spec;
 
-  test("platform.sealKeys becomes bridge.sealKeys, and by default no job reaches the database for it", () => {
+  test("platform.sealKeys becomes bridge.sealKeys, and by default no job runs SQL for it", () => {
     const defaults = render();
     expect(parseInstallation(installationOf(defaults)).bridge.sealKeys).toEqual({ issueNew: false, retire: [] });
-    expect(podOf(find(defaults, "Job", "libredb-bootstrap")).initContainers).toBeUndefined();
+    expect(podOf(find(defaults, "Job", "libredb-bootstrap")).initContainers.map((container: { name: string }) => container.name)).toEqual(["studio-instances", "studio-wait", "studio-instances-again"]);
     expect(podOf(find(defaults, "Job", "libredb-restart")).initContainers).toBeUndefined();
     const issuing = parseInstallation(installationOf(render(["platform.sealKeys.issueNew=true", `platform.sealKeys.activeKid=${NEW}`])));
     expect(issuing.bridge.sealKeys).toEqual({ issueNew: true, activeKid: NEW, retire: [] });
@@ -252,12 +261,12 @@ describe("the seal key and AUTH_SECRET rotations", () => {
     expect(find(docs, "ConfigMap", "libredb-bootstrap-chart").data?.["seal-envelopes.sql"]).toBe(envelopeUsesScript(kids));
     expect(find(docs, "ConfigMap", "libredb-chart").data?.["seal-canary.sql"]).toBe(kids.map(deleteCanaryScript).join(""));
     const bootstrap = podOf(find(docs, "Job", "libredb-bootstrap"));
-    expect(bootstrap.initContainers.map((container: { name: string }) => container.name)).toEqual(["seal-envelopes"]);
-    expect(bootstrap.initContainers[0].command[2]).toContain(`-f /etc/libredb/chart/seal-envelopes.sql > ${SEAL_ENVELOPES_FILE}`);
+    expect(bootstrap.initContainers.map((container: { name: string }) => container.name)).toEqual(["studio-instances", "studio-wait", "studio-instances-again", "seal-envelopes"]);
+    expect(bootstrap.initContainers[3].command[2]).toContain(`-f /etc/libredb/chart/seal-envelopes.sql > ${SEAL_ENVELOPES_FILE}`);
     const restart = podOf(find(docs, "Job", "libredb-restart"));
     expect(restart.initContainers[0].command[2]).toContain("-f /etc/libredb/chart/seal-canary.sql");
     for (const pod of [bootstrap, restart]) {
-      const init = pod.initContainers[0];
+      const init = pod.initContainers.at(-1);
       expect(init.env).toEqual([{ name: "DATABASE_URL", valueFrom: { secretKeyRef: { name: "libredb-platform-migrate-env", key: "DATABASE_URL" } } }]);
       // libpq gets the password in PGPASSWORD, never on psql's command line.
       expect(init.command[2]).toContain('export PGPASSWORD="${rest%%@*}"');
@@ -283,7 +292,7 @@ describe("the seal key and AUTH_SECRET rotations", () => {
     const run = (pod: Doc, scriptExit: number) => {
       rmSync(join(work, "tries"), { force: true });
       rmSync(join(work, "runs"), { force: true });
-      const script = (podOf(pod).initContainers[0].command[2] as string).replaceAll(SEAL_ENVELOPES_FILE, join(work, "out"));
+      const script = (podOf(pod).initContainers.at(-1).command[2] as string).replaceAll(SEAL_ENVELOPES_FILE, join(work, "out"));
       const result = Bun.spawnSync(["/bin/sh", "-c", script], {
         env: { PATH: `${work}:/usr/bin:/bin`, SCRIPT_EXIT: String(scriptExit), DATABASE_URL: "postgresql://libredb_platform:pw@libredb-postgres:5432/libredb?schema=platform" },
       });
@@ -323,6 +332,102 @@ describe("the seal key and AUTH_SECRET rotations", () => {
   });
 });
 
+describe("the check for a running Studio 1.x", () => {
+  const podOf = (doc: Doc) => doc.spec.template.spec;
+
+  test("runs in the hook before every install, upgrade and rollback, with the installer's own query", () => {
+    const docs = render();
+    const job = find(docs, "Job", "libredb-bootstrap");
+    expect(job.metadata.annotations?.["helm.sh/hook"]).toContain("pre-upgrade");
+    expect(find(docs, "ConfigMap", "libredb-bootstrap-chart").data?.["studio-instances.sql"]).toBe(studioInstancesScript());
+    const init = podOf(job).initContainers[0];
+    expect(init.name).toBe("studio-instances");
+    // A new namespace has neither object yet, and the container still starts.
+    expect(init.env).toEqual([{ name: "DATABASE_URL", valueFrom: { secretKeyRef: { name: "libredb-platform-migrate-env", key: "DATABASE_URL", optional: true } } }]);
+    expect(podOf(job).volumes.find((volume: { name: string }) => volume.name === "installation-ca").configMap).toEqual({ name: "libredb-ca", optional: true });
+    const chart = podOf(job).volumes.find((volume: { name: string }) => volume.name === "chart").configMap.items.map((item: { key: string }) => item.key);
+    expect(chart).toContain("studio-instances.sql");
+  });
+
+  test("reports no installation, an unreachable server and the query's answer apart", () => {
+    const work = mkdtempSync(join(tmpdir(), "libredb-studio-instances-"));
+    // psql that answers only when UP is 1, and prints the report for the script; sleep returns at once.
+    writeFileSync(join(work, "psql"), ["#!/bin/sh", '[ "$UP" = 1 ] || exit 2', 'case " $* " in *" -f "*) echo answered; exit "$SCRIPT_EXIT" ;; esac'].join("\n"), { mode: 0o755 });
+    writeFileSync(join(work, "sleep"), "#!/bin/sh\n", { mode: 0o755 });
+    const script = (podOf(find(render(), "Job", "libredb-bootstrap")).initContainers[0].command[2] as string).replaceAll(STUDIO_INSTANCES_FILE, join(work, "out"));
+    const run = (env: Record<string, string>) => {
+      rmSync(join(work, "out"), { force: true });
+      const { exitCode } = Bun.spawnSync(["/bin/sh", "-c", script], { env: { PATH: `${work}:/usr/bin:/bin`, SCRIPT_EXIT: "0", ...env } });
+      return { exitCode, out: existsSync(join(work, "out")) ? readFileSync(join(work, "out"), "utf8") : undefined };
+    };
+    const DATABASE_URL = "postgresql://libredb_platform:pw@libredb-postgres:5432/libredb?schema=platform";
+    try {
+      expect(run({})).toEqual({ exitCode: 0, out: `${NO_INSTALLATION}\n` });
+      expect(run({ DATABASE_URL, UP: "0" })).toEqual({ exitCode: 0, out: `${UNREACHABLE}\n` });
+      expect(run({ DATABASE_URL, UP: "1" })).toEqual({ exitCode: 0, out: "answered\n" });
+      // A query the server refuses fails the container, so the job never takes it for an answer.
+      expect(run({ DATABASE_URL, UP: "1", SCRIPT_EXIT: "3" }).exitCode).toBe(3);
+    } finally {
+      rmSync(work, { recursive: true, force: true });
+    }
+  });
+
+  test("may read one Service, the managed PostgreSQL server's, and none with an external server", () => {
+    const services = (settings: string[]) => find(render(settings), "Role", "libredb-bootstrap").rules?.filter((rule: { resources: string[] }) => rule.resources.includes("services"));
+    expect(services([])).toEqual([{ apiGroups: [""], resources: ["services"], resourceNames: ["libredb-postgres"], verbs: ["get"] }]);
+    expect(services(["postgresql.mode=external", "postgresql.external.host=pg.corp.example"])).toEqual([]);
+  });
+
+  test("is the same for an install, an upgrade and `helm template` as Argo CD runs it", () => {
+    const job = (args: string[]) => find(render([], args), "Job", "libredb-bootstrap").spec;
+    expect(job(["--is-upgrade"])).toEqual(job([]));
+  });
+
+  test("waits between two reads, and reads again only after a wait", () => {
+    const [first, wait, again] = podOf(find(render(), "Job", "libredb-bootstrap")).initContainers;
+    expect([first.name, wait.name, again.name]).toEqual(["studio-instances", "studio-wait", "studio-instances-again"]);
+    expect(wait.command[2]).toContain("libredb-jobs.cjs studio-wait");
+    const work = mkdtempSync(join(tmpdir(), "libredb-studio-again-"));
+    writeFileSync(join(work, "psql"), ["#!/bin/sh", 'case " $* " in *" -f "*) echo second ;; esac'].join("\n"), { mode: 0o755 });
+    const script = (again.command[2] as string)
+      .replaceAll(STUDIO_INSTANCES_FILE, join(work, "out"))
+      .replaceAll(STUDIO_WAITED_FILE, join(work, "waited"));
+    const run = () => {
+      const { exitCode } = Bun.spawnSync(["/bin/sh", "-c", script], {
+        env: { PATH: `${work}:/usr/bin:/bin`, DATABASE_URL: "postgresql://libredb_platform:pw@libredb-postgres:5432/libredb" },
+      });
+      return { exitCode, out: readFileSync(join(work, "out"), "utf8") };
+    };
+    try {
+      writeFileSync(join(work, "out"), "first\n");
+      expect(run()).toEqual({ exitCode: 0, out: "first\n" });
+      writeFileSync(join(work, "waited"), "");
+      expect(run()).toEqual({ exitCode: 0, out: "second\n" });
+    } finally {
+      rmSync(work, { recursive: true, force: true });
+    }
+  });
+
+  test("leaves the job's deadline and the guides' helm timeout room for both reads and the wait", () => {
+    const job = find(render(), "Job", "libredb-bootstrap");
+    // The slowest attempt: each read gives up after 30 tries of 3 s to connect and 1 s of sleep, and one last try.
+    const slowest = 2 * (30 * 4 + 3) + SECOND_READ_WAIT_MS / 1000;
+    expect(slowest).toBeLessThan(600);
+    expect(job.spec.activeDeadlineSeconds).toBeGreaterThan(slowest);
+  });
+});
+
+describe("platform.studioStoredCredentials", () => {
+  test("becomes studio.storedCredentials, accept-v1 by default, and the bootstrap job writes what it sets", () => {
+    expect(parseInstallation(installationOf(render())).studio).toEqual({ storedCredentials: "accept-v1" });
+    for (const value of ["reseal", "require-v2"]) {
+      expect(parseInstallation(installationOf(render([`platform.studioStoredCredentials=${value}`]))).studio).toEqual({ storedCredentials: value as "reseal" });
+    }
+    expect(STUDIO_EXTRA_ENV_KEYS).toContain("STORAGE_ENCRYPTION_RESEAL");
+    expect(STUDIO_EXTRA_ENV_KEYS).toContain("STORAGE_ENCRYPTION_REQUIRE_V2");
+  });
+});
+
 describe("the workloads", () => {
   const docs = () => render();
 
@@ -335,7 +440,9 @@ describe("the workloads", () => {
     const migrate = all.find((doc) => doc.kind === "Job" && doc.metadata.name.startsWith("libredb-platform-migrate-"));
     expect(migrate?.spec.template.spec.containers[0].envFrom).toEqual([{ secretRef: { name: "libredb-platform-migrate-env" } }]);
     const mentions = all.filter((doc) => JSON.stringify(doc).includes("libredb-platform-migrate-env")).map((doc) => `${doc.kind}/${doc.metadata.name}`);
-    expect(mentions.every((name) => name.startsWith("Job/libredb-platform-migrate-") || name === "Role/libredb-bootstrap")).toBe(true);
+    expect(mentions.every((name) => name.startsWith("Job/libredb-platform-migrate-") || ["Role/libredb-bootstrap", "Job/libredb-bootstrap"].includes(name))).toBe(true);
+    // The bootstrap job's studio-instances container takes libredb_platform's URL from that Secret, never the owner's.
+    expect(JSON.stringify(find(all, "Job", "libredb-bootstrap"))).not.toContain("MIGRATE_DATABASE_URL");
   });
 
   test("every pod runs as non-root with the RuntimeDefault seccomp profile, and only the three jobs mount a token", () => {
@@ -536,6 +643,7 @@ describe("the bootstrap Role", () => {
   async function written(sets: string[], inputs: Record<string, string> = {}) {
     const all = render(sets);
     const config = parseInstallation(installationOf(all));
+    if (config.mode !== "kubernetes") throw new Error(`the chart rendered the mode ${config.mode}`);
     const objects = new MemoryObjects();
     await runBootstrap(
       { config, manifest, studioSecretName: "libredb-studio-env", jobsBundle: new Uint8Array([1]) },

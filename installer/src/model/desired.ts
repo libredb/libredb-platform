@@ -1,6 +1,6 @@
 // The desired model: what one configuration and release manifest mean for the installation, computed once and
 // read by every renderer, so the public URLs, the issuer and the OIDC URIs of the app clients have a single source.
-import type { LibreDBInstallation } from "../config/schema";
+import type { LibreDBInstallation, StoredCredentials } from "../config/schema";
 import { effectiveImages } from "../release/images";
 import type { ImageName, ReleaseManifest } from "../release/manifest";
 import { POSTGRES_DOCKER_SERVICE, POSTGRES_KUBERNETES_SERVICE } from "../tls/plan";
@@ -60,6 +60,8 @@ export interface DesiredInstallation {
   queryLogRetentionDays: number;
   /** `network.httpsProxy`, the proxy the apps use for outbound HTTPS, or undefined for none. */
   httpsProxy: string | undefined;
+  /** `studio.storedCredentials`, or accept-v1: how Studio treats version 1 credentials in its own store. */
+  storedCredentials: StoredCredentials;
   /** The release manifest flag `studio.logoutHintVerified`, which allows Studio's OIDC_LOGOUT_HINT. */
   logoutHintVerified: boolean;
   /**
@@ -176,6 +178,7 @@ export function computeDesired(config: LibreDBInstallation, manifest: ReleaseMan
     organizationName: config.platform.organizationName,
     queryLogRetentionDays: config.platform.queryLogRetentionDays ?? DEFAULT_QUERY_LOG_RETENTION_DAYS,
     httpsProxy: config.network?.httpsProxy,
+    storedCredentials: config.studio?.storedCredentials ?? "accept-v1",
     logoutHintVerified: manifest.studio.logoutHintVerified,
     keycloak: {
       managed: external === undefined,

@@ -1,9 +1,10 @@
 // The entry point of the Helm chart's jobs, bundled by scripts/build-helm-jobs.ts into
 // charts/libredb-platform/files/libredb-jobs.cjs and run by the Platform image's node:
 //
-//   node libredb-jobs.cjs bootstrap   the pre-install and pre-upgrade hook: secrets, seal keys, TLS, envs
-//   node libredb-jobs.cjs keycloak    the keycloak-configure job
-//   node libredb-jobs.cjs restart     the post-install and post-upgrade hook: the restarts the bootstrap asked for
+//   node libredb-jobs.cjs studio-wait  the hook's init container between its two reads of Studio's heartbeats
+//   node libredb-jobs.cjs bootstrap    the pre-install and pre-upgrade hook: secrets, seal keys, TLS, envs
+//   node libredb-jobs.cjs keycloak     the keycloak-configure job
+//   node libredb-jobs.cjs restart      the post-install and post-upgrade hook: the restarts the bootstrap asked for
 //
 // The installation document is the chart's rendering of the Helm values as a LibreDBInstallation of mode kubernetes,
 // validated by the installer's own schema. Every line the job prints passes through the redactor.
@@ -11,9 +12,10 @@ import { readFileSync, writeFileSync } from "node:fs";
 import { KubernetesApi } from "../adapters/kubernetes-api";
 import { ConfigError, parseInstallation } from "../config/schema";
 import { ExitCode } from "./exit-codes";
-import { runBootstrap, runRestarts } from "../kubernetes/bootstrap";
+import { runBootstrap, runRestarts, runStudioWait } from "../kubernetes/bootstrap";
 import { JOBS_BUNDLE_KEY } from "../kubernetes/names";
 import { runKeycloakJob } from "../kubernetes/keycloak";
+import { STUDIO_WAITED_FILE } from "../kubernetes/studio-upgrade";
 import { Redactor } from "../log/redact";
 import { parseReleaseManifest } from "../release/manifest";
 import { applyKeycloak, observeKeycloak } from "../steps/keycloak-configure";
@@ -73,7 +75,15 @@ async function main(command: string | undefined): Promise<void> {
       await runRestarts(objects, manifest.version, () => new Date(), log);
       return;
     }
+    if (command === "studio-wait") {
+      const objects = KubernetesApi.inCluster(process.env, readOptional, labels);
+      const sleep = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
+      const waited = await runStudioWait(manifest.studio.reportedVersion, { objects, readFile: readOptional, log, sleep });
+      if (waited) writeFileSync(STUDIO_WAITED_FILE, "");
+      return;
+    }
     const config = parseInstallation(readJson(`${CHART_CONFIG_DIR}/installation.json`));
+    if (config.mode !== "kubernetes") throw new Error(`${CHART_CONFIG_DIR}/installation.json has the mode ${config.mode}, not kubernetes`);
     if (typeof chart.studioSecretName !== "string" || chart.studioSecretName === "") {
       throw new Error(`${CHART_CONFIG_DIR}/chart.json names no studioSecretName`);
     }
@@ -100,7 +110,7 @@ async function main(command: string | undefined): Promise<void> {
         { observe: observeKeycloak, apply: applyKeycloak },
       );
     } else {
-      console.error("usage: libredb-jobs.cjs bootstrap|keycloak|restart");
+      console.error("usage: libredb-jobs.cjs studio-wait|bootstrap|keycloak|restart");
       process.exitCode = 64;
       return;
     }

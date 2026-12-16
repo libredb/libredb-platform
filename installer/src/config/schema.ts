@@ -591,6 +591,18 @@ const mobile = z
   })
   .strict();
 
+/**
+ * How Studio treats the credentials stored in its own database, sealed as version 1 by Studio 1.x and as version 2 by
+ * 2.x: accept-v1 reads both, reseal seals every version 1 value again when Studio starts, and require-v2 refuses them.
+ */
+export const STORED_CREDENTIALS = ["accept-v1", "reseal", "require-v2"] as const;
+
+export type StoredCredentials = (typeof STORED_CREDENTIALS)[number];
+
+const studio = z
+  .object({ storedCredentials: z.enum(STORED_CREDENTIALS, "expected accept-v1, reseal or require-v2") })
+  .strict();
+
 // A seal key id: the lowercase hex of the first 8 bytes of SHA-256 of the raw public key.
 const sealKid = z.string().regex(/^[0-9a-f]{16}$/, "expected a seal key id of 16 lowercase hex digits");
 
@@ -675,6 +687,7 @@ const tail = {
   platform,
   // Absent unless set, so the normalized configuration of an install without the mobile app stays as it was.
   mobile: mobile.optional(),
+  studio: studio.optional(),
   images: images.optional(),
   network: network.optional(),
   backups: backups.default({ enabled: true }),

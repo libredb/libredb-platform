@@ -38,7 +38,8 @@ export const K8S_NAMES = {
   keycloakEdge: "libredb-keycloak-edge",
   /**
    * Studio's environment of the installer that the Studio chart has no value for (NO_PROXY, HTTPS_PROXY with a proxy,
-   * and the mobile app's OIDC_BEARER_* with mobile.enabled), read through studio.extraEnvFrom.
+   * the mobile app's OIDC_BEARER_* with mobile.enabled, and the step of studio.storedCredentials), read through
+   * studio.extraEnvFrom.
    */
   studioNetworkEnv: "libredb-studio-network-env",
   /** The jobs' gzipped bundle, which the bootstrap job copies from its hook ConfigMap for the keycloak-configure job. */

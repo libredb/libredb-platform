@@ -5,7 +5,7 @@
 // scripts and keyring as a Docker install of the same configuration.
 // A generated secret, a seal key or the internal CA is created once and never replaced; the derived objects are
 // written again on every run.
-import type { LibreDBInstallation } from "../config/schema";
+import type { KubernetesInstallation, LibreDBInstallation } from "../config/schema";
 import { readSecretReference } from "../config/secret-ref";
 import { APP_SECRET_NAMES, dockerSecretNames, POSTGRES_SUPERUSER_SECRET, siteSecretReferences } from "../docker/secrets";
 import { CLIENT_SECRET_NAMES } from "../keycloak/desired";
@@ -26,6 +26,7 @@ import { checkImmutable, immutableFieldsOf } from "../state/immutable";
 import { emptyState, parseState, type InstallerState } from "../state/store";
 import { buildCaBundle, caBundleFiles, postgresCaBundleFile, type CaBundleInput } from "../tls/bundle";
 import { createCa, type KeyedCertificate } from "../tls/ca";
+import { parseCertificate } from "../tls/inspect";
 import { issueLeaf } from "../tls/leaf";
 import { desiredTls, planTls, type ObservedTls } from "../tls/plan";
 import { ExitCode } from "../cli/exit-codes";
@@ -40,20 +41,8 @@ import {
   WORKLOADS,
   type Workload,
 } from "./names";
-
-/**
- * A run the configuration or the installation's history refuses, which a retry cannot fix. It carries the installer's
- * exit code, on which the chart's jobs fail at once instead of retrying (podFailurePolicy).
- */
-export class RefusedError extends Error {
-  readonly exitCode: ExitCode;
-
-  constructor(message: string, exitCode: ExitCode) {
-    super(message);
-    this.name = "RefusedError";
-    this.exitCode = exitCode;
-  }
-}
+import { RefusedError } from "./refused";
+import { checkRunningStudio, STUDIO_INSTANCES_FILE, waitForHeartbeat } from "./studio-upgrade";
 
 /** Secret data by key, as plain text; the adapter encodes and decodes base64. */
 export type ObjectData = Record<string, string>;
@@ -66,6 +55,8 @@ export interface KubernetesObjects {
   restart(workload: Workload, at: Date): Promise<"restarted" | "absent">;
   /** When each pod of a workload was created, or undefined when the workload does not exist. */
   podsCreated(workload: Workload): Promise<Date[] | undefined>;
+  /** Whether the namespace has the Service. */
+  serviceExists(name: string): Promise<boolean>;
   /** Creates the Secret or replaces its data. */
   putSecret(name: string, data: ObjectData, type?: "Opaque" | "kubernetes.io/tls"): Promise<void>;
   /** Creates the ConfigMap or replaces its data and its binary data. */
@@ -73,7 +64,7 @@ export interface KubernetesObjects {
 }
 
 export interface BootstrapInput {
-  config: LibreDBInstallation;
+  config: KubernetesInstallation;
   manifest: ReleaseManifest;
   /** The Secret the Studio chart reads as secrets.existingSecret. */
   studioSecretName: string;
@@ -374,9 +365,18 @@ export interface RenderedObjects {
 
 /**
  * The keys of Studio's environment that the Studio chart has no value for, as the installer renders them: the network
- * environment, and the bearer channel of the mobile app with mobile.enabled.
+ * environment, the bearer channel of the mobile app with mobile.enabled, and the step of studio.storedCredentials.
  */
-export const STUDIO_EXTRA_ENV_KEYS = ["NO_PROXY", "no_proxy", "HTTPS_PROXY", "NODE_USE_ENV_PROXY", "OIDC_BEARER_AUDIENCE", "OIDC_BEARER_CLIENT_IDS"] as const;
+export const STUDIO_EXTRA_ENV_KEYS = [
+  "NO_PROXY",
+  "no_proxy",
+  "HTTPS_PROXY",
+  "NODE_USE_ENV_PROXY",
+  "OIDC_BEARER_AUDIENCE",
+  "OIDC_BEARER_CLIENT_IDS",
+  "STORAGE_ENCRYPTION_RESEAL",
+  "STORAGE_ENCRYPTION_REQUIRE_V2",
+] as const;
 
 /** Every derived object of the run, from the store, the TLS material and the configuration. */
 export function renderObjects(
@@ -518,6 +518,23 @@ export function renderObjects(
   return { secrets, configMaps };
 }
 
+/**
+ * The studio-wait init container, between the two reads of the heartbeats: waits when the first read may have missed a
+ * Studio 1.x (waitForHeartbeat), and returns whether it waited.
+ */
+export function runStudioWait(
+  studioVersion: string,
+  io: Pick<BootstrapIO, "objects" | "readFile" | "log"> & { sleep: (ms: number) => Promise<void> },
+): Promise<boolean> {
+  return waitForHeartbeat({
+    report: io.readFile(STUDIO_INSTANCES_FILE),
+    recordedRelease: async () => (await io.objects.getSecret(K8S_NAMES.state))?.[RELEASE_KEY],
+    studioVersion,
+    log: io.log,
+    sleep: io.sleep,
+  });
+}
+
 /** Runs the bootstrap job. */
 export async function runBootstrap(input: BootstrapInput, io: BootstrapIO): Promise<void> {
   const { config, manifest } = input;
@@ -529,6 +546,24 @@ export async function runBootstrap(input: BootstrapInput, io: BootstrapIO): Prom
     );
   }
   await checkRelease(io.objects, manifest.version);
+  await checkRunningStudio({
+    report: io.readFile(STUDIO_INSTANCES_FILE),
+    recordedRelease: (await io.objects.getSecret(K8S_NAMES.state))?.[RELEASE_KEY],
+    studioVersion: manifest.studio.reportedVersion,
+    namespace: config.kubernetes.namespace,
+    managedPostgres:
+      config.postgres.mode === "managed"
+        ? {
+            serviceExists: () => io.objects.serviceExists(K8S_NAMES.postgres),
+            certificateExpiry: async () => {
+              const certPem = (await io.objects.getSecret(K8S_NAMES.tls))?.[leafCert("postgres")];
+              return certPem === undefined ? undefined : parseCertificate(certPem, `postgres.crt of Secret ${K8S_NAMES.tls}`).validToDate;
+            },
+          }
+        : undefined,
+    now: io.now(),
+    log: io.log,
+  });
   const state = checkInstallation(await loadState(io.objects), config);
 
   const converged = convergeStore(config, (await io.objects.getSecret(K8S_NAMES.secretStore)) ?? {}, io);

@@ -2,8 +2,11 @@
 
 A later LibreDB release comes as a new installer binary, whose release manifest pins the images of that release by digest.
 The upgrade runs that binary's `apply` against the installation: it pulls the new images, runs Platform's migration job, recreates every service whose image or settings changed, and replaces the installed copy `/opt/libredb/bin/libredb-installer`.
-Downgrade and rollback are not supported: no command returns an installation to an earlier release, and the installer of an earlier release must never run against an installation that a later one applied.
+Downgrade and rollback are not supported: no command returns an installation to an earlier release, and the installer of an earlier release must never run against an installation that a later one applied, except to restore the backup set it belongs to.
 A failed upgrade is fixed forward with the new installer.
+The only way back is the backup set of step 1, restored with the release that took it.
+
+**From 1.3.1 to 1.4.0**, read [Upgrade from 1.3.1 to 1.4.0](../../../docs/deploy/upgrade-1.4.md) first: it finds the connections that Studio 2.x would skip, which you correct before the upgrade.
 
 Run every command as root on the install host.
 `LIBREDB_CONFIG` names the configuration file you apply, for example `/etc/libredb/libredb.yaml`; `/opt/libredb/libredb.yaml` holds the configuration of the last `apply` if you no longer have yours.
@@ -14,7 +17,7 @@ Request the license before the maintenance window as [Request a license](../../.
 
 ## 1. Back up
 
-Take a backup set as [restore.md](restore.md#back-up) describes, and keep a copy of the license file and of the configuration with it.
+Take a backup set as [restore.md](restore.md#back-up) describes, and keep a copy of the license file, of the configuration and of the installed `/opt/libredb/bin/libredb-installer` with it.
 The set recovers the data of the installation after a failure that `apply` cannot repair.
 
 ## 2. Download and verify the new installer
@@ -22,8 +25,8 @@ The set recovers the data of the installation after a failure that `apply` canno
 Set `V` to the version of the new release, the `X.Y.Z` of its tag `installer-vX.Y.Z`, then download and check its binary as the [install guide](../../../docs/deploy/install-docker.md#download-and-verify-the-installer) does:
 
 ```sh
-B=https://github.com/libredb/libredb-platform/releases/download/installer-v$V
-mkdir -p ~/libredb-$V && cd ~/libredb-$V
+B=https://github.com/libredb/libredb-platform/releases/download/installer-v${V:?}
+mkdir -p ~/libredb-${V:?} && cd ~/libredb-${V:?}
 curl -fL -O "$B/libredb-installer-linux-x64" -O "$B/SHA256SUMS"
 sha256sum -c --ignore-missing SHA256SUMS
 chmod 0755 libredb-installer-linux-x64
@@ -63,4 +66,4 @@ docker compose -p libredb -f /opt/libredb/compose.yaml ps
 ```
 
 Expected: the installed copy prints the new release, `verify` exits 0 because no check failed, and every service runs and is healthy.
-From now on run `/opt/libredb/bin/libredb-installer`, which the yearly certificate renewal runs too, and delete the binaries of earlier releases, so that none of them runs against the installation again.
+From now on run `/opt/libredb/bin/libredb-installer`, which the yearly certificate renewal runs too, and delete every other binary of an earlier release except the one in the backup set, which runs only to restore that set.

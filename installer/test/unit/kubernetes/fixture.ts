@@ -1,8 +1,9 @@
 // Fixtures of the Helm chart's jobs: installations of mode kubernetes as the chart renders them, an in-memory
 // namespace, and the input files the chart mounts.
-import { parseInstallation, type LibreDBInstallation } from "../../../src/config/schema";
+import { parseInstallation, type KubernetesInstallation } from "../../../src/config/schema";
 import type { KubernetesObjects, ObjectData } from "../../../src/kubernetes/bootstrap";
 import { INPUT_DIR, type Workload } from "../../../src/kubernetes/names";
+import { NO_INSTALLATION, STUDIO_INSTANCES_FILE } from "../../../src/kubernetes/studio-upgrade";
 import { Redactor } from "../../../src/log/redact";
 
 export const LICENSE = "ldl1.0123456789abcdef.eyJpZCI6IlRFU1QifQ.c2lnbmF0dXJl";
@@ -10,8 +11,8 @@ export const LICENSE = "ldl1.0123456789abcdef.eyJpZCI6IlRFU1QifQ.c2lnbmF0dXJl";
 export const HOSTS = { platform: "platform.libredb.test", studio: "studio.libredb.test", auth: "auth.libredb.test" };
 
 /** The installation document of the chart's default values, with optional overrides of whole sections. */
-export function installation(overrides: Record<string, unknown> = {}): LibreDBInstallation {
-  return parseInstallation({
+export function installation(overrides: Record<string, unknown> = {}): KubernetesInstallation {
+  const config = parseInstallation({
     apiVersion: "install.libredb.org/v1",
     kind: "LibreDBInstallation",
     metadata: { name: "libredb" },
@@ -24,6 +25,8 @@ export function installation(overrides: Record<string, unknown> = {}): LibreDBIn
     kubernetes: { namespace: "libredb" },
     ...overrides,
   });
+  if (config.mode !== "kubernetes") throw new Error(`the fixture has the mode ${config.mode}`);
+  return config;
 }
 
 export const EXTERNAL_POSTGRES = {
@@ -82,6 +85,13 @@ export class MemoryObjects implements KubernetesObjects {
     return this.pods.get(key) ?? [new Date("2000-01-01T00:00:00Z")];
   }
 
+  /** The Services that exist, such as the managed PostgreSQL server's while the Helm release is installed. */
+  readonly services = new Set<string>();
+
+  async serviceExists(name: string): Promise<boolean> {
+    return this.services.has(name);
+  }
+
   async restart(workload: Workload): Promise<"restarted" | "absent"> {
     const key = `${workload.kind}/${workload.name}`;
     if (!this.workloads.has(key)) return "absent";
@@ -112,9 +122,13 @@ export class MemoryObjects implements KubernetesObjects {
   }
 }
 
-/** The input files the chart mounts, by path. */
+/** The input files the chart mounts, by path, with the report of the studio-instances init container for a new namespace. */
 export function files(entries: Record<string, string> = {}): (path: string) => string | undefined {
-  const all: Record<string, string> = { [`${INPUT_DIR}/license/license`]: `${LICENSE}\n`, ...entries };
+  const all: Record<string, string> = {
+    [`${INPUT_DIR}/license/license`]: `${LICENSE}\n`,
+    [STUDIO_INSTANCES_FILE]: `${NO_INSTALLATION}\n`,
+    ...entries,
+  };
   return (path) => all[path];
 }
 

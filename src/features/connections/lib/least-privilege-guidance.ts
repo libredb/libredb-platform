@@ -16,7 +16,7 @@ export interface LeastPrivilegeGuidance {
 }
 
 const CONNECTION_LIMIT_NOTE =
-  'Set <limit> to provider.poolMaxPerUser (3 by default) times the number of users granted the connection, and give the write login a connection limit of its own.'
+  'Set <limit> to provider.poolMaxPerUser plus 2 (5 by default) times the number of users granted the connection: the 2 are for the object tree, monitoring and health reads. Give the write login a connection limit of its own.'
 
 export const LEAST_PRIVILEGE_GUIDANCE: Readonly<Partial<Record<string, LeastPrivilegeGuidance>>> = {
   postgres: {
