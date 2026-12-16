@@ -82,6 +82,7 @@
           "label": "Host & Instance"
         },
         "rules": {
+          "required": "nonEmpty",
           "host": {
             "form": "bare"
           }
@@ -245,6 +246,7 @@
           "label": "Host & Instance"
         },
         "rules": {
+          "required": "nonEmpty",
           "host": {
             "form": "bare"
           }
@@ -405,6 +407,7 @@
           "label": "Host & Instance"
         },
         "rules": {
+          "required": "nonEmpty",
           "host": {
             "form": "bare"
           }
@@ -565,6 +568,7 @@
           "label": "Host & Instance"
         },
         "rules": {
+          "required": "nonEmpty",
           "host": {
             "form": "bare"
           }
@@ -747,6 +751,7 @@
           "label": "Host & Instance"
         },
         "rules": {
+          "required": "nonEmpty",
           "host": {
             "form": "bare"
           }
@@ -917,6 +922,7 @@
           "label": "Host & Instance"
         },
         "rules": {
+          "required": "nonEmpty",
           "host": {
             "form": "bare"
           }
@@ -1073,6 +1079,7 @@
           "label": "Host & Instance"
         },
         "rules": {
+          "required": "nonEmpty",
           "host": {
             "form": "bare"
           }
@@ -1230,6 +1237,7 @@
           "label": "Host & Instance"
         },
         "rules": {
+          "required": "nonEmpty",
           "host": {
             "form": "bare"
           }
@@ -1367,6 +1375,7 @@
           "label": "Host & Instance"
         },
         "rules": {
+          "required": "nonEmpty",
           "host": {
             "form": "bare"
           }
@@ -1516,6 +1525,7 @@
           "label": "Host & Instance"
         },
         "rules": {
+          "required": "nonEmpty",
           "host": {
             "form": "bare"
           }
@@ -1679,6 +1689,7 @@
           "label": "Host & Instance"
         },
         "rules": {
+          "required": "nonEmpty",
           "host": {
             "form": "bare"
           }
@@ -1835,6 +1846,7 @@
           "label": "Host & Instance"
         },
         "rules": {
+          "required": "nonEmpty",
           "host": {
             "form": "bare"
           }
@@ -2007,6 +2019,7 @@
           "label": "API server"
         },
         "rules": {
+          "required": "nonEmpty",
           "host": {
             "form": "bare"
           }
@@ -2208,6 +2221,7 @@
           "label": "Host & Instance"
         },
         "rules": {
+          "required": "nonEmpty",
           "host": {
             "form": "bare"
           }
@@ -2358,6 +2372,7 @@
           "label": "Host & Instance"
         },
         "rules": {
+          "required": "nonEmpty",
           "host": {
             "form": "bare"
           }
@@ -2511,6 +2526,7 @@
           "label": "Host & Instance"
         },
         "rules": {
+          "required": "nonEmpty",
           "host": {
             "form": "bare"
           }
@@ -2650,6 +2666,7 @@
           "label": "Host & Instance"
         },
         "rules": {
+          "required": "nonEmpty",
           "host": {
             "form": "bare"
           }
@@ -2820,6 +2837,7 @@
           "label": "Host & Instance"
         },
         "rules": {
+          "required": "nonEmpty",
           "host": {
             "form": "bare"
           }
@@ -2983,6 +3001,7 @@
           "label": "Host & Instance"
         },
         "rules": {
+          "required": "nonEmpty",
           "host": {
             "form": "bare"
           }
@@ -3146,6 +3165,7 @@
           "label": "Host"
         },
         "rules": {
+          "required": "nonEmpty",
           "host": {
             "form": "bare"
           }
@@ -3285,6 +3305,7 @@
           "label": "Host & Instance"
         },
         "rules": {
+          "required": "nonEmpty",
           "host": {
             "form": "bare"
           }
@@ -3445,6 +3466,7 @@
           "label": "Host & Instance"
         },
         "rules": {
+          "required": "nonEmpty",
           "host": {
             "form": "bare"
           }
@@ -3592,6 +3614,7 @@
           "label": "Host & Instance"
         },
         "rules": {
+          "required": "nonEmpty",
           "host": {
             "form": "bare"
           }
@@ -3680,6 +3703,7 @@
           "label": "Endpoint URL"
         },
         "rules": {
+          "required": "nonEmpty",
           "host": {
             "form": "endpoint",
             "schemes": [
@@ -3782,6 +3806,7 @@
           "label": "Host & Instance"
         },
         "rules": {
+          "required": "nonEmpty",
           "host": {
             "form": "bare"
           }
@@ -3925,6 +3950,7 @@
           "label": "Host & Instance"
         },
         "rules": {
+          "required": "nonEmpty",
           "host": {
             "form": "bare"
           }
@@ -4095,6 +4121,7 @@
           "label": "Host & Instance"
         },
         "rules": {
+          "required": "nonEmpty",
           "host": {
             "form": "bare"
           }
@@ -4261,6 +4288,7 @@
           "label": "Host & Instance"
         },
         "rules": {
+          "required": "nonEmpty",
           "host": {
             "form": "bare"
           }
@@ -4421,6 +4449,7 @@
           "label": "Host & Instance"
         },
         "rules": {
+          "required": "nonEmpty",
           "host": {
             "form": "bare"
           }
@@ -4564,6 +4593,7 @@
           "label": "Host & Instance"
         },
         "rules": {
+          "required": "nonEmpty",
           "host": {
             "form": "bare"
           }
@@ -4700,6 +4730,7 @@
           "label": "Host"
         },
         "rules": {
+          "required": "nonEmpty",
           "host": {
             "form": "bare"
           }
@@ -4920,6 +4951,7 @@
           }
         },
         "rules": {
+          "required": "nonEmpty",
           "host": {
             "form": "bare"
           }
@@ -5144,6 +5176,7 @@
           "label": "Endpoint host"
         },
         "rules": {
+          "required": "nonEmpty",
           "host": {
             "form": "bare"
           }
@@ -5333,6 +5366,7 @@
           "label": "Host"
         },
         "rules": {
+          "required": "nonEmpty",
           "host": {
             "form": "bare"
           }
@@ -5768,6 +5802,7 @@
           "label": "Host & Instance"
         },
         "rules": {
+          "required": "nonEmpty",
           "host": {
             "form": "bare"
           }
@@ -5919,6 +5954,7 @@
           "label": "Host & Instance"
         },
         "rules": {
+          "required": "nonEmpty",
           "host": {
             "form": "bare"
           }
@@ -6082,6 +6118,7 @@
           "label": "Host & Instance"
         },
         "rules": {
+          "required": "nonEmpty",
           "host": {
             "form": "bare"
           }

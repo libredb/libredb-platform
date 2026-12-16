@@ -1,6 +1,6 @@
 dependencies:
 - name: libredb-studio
   repository: https://libredb.org/libredb-studio/
-  version: 0.1.130
-digest: sha256:4761840338ff09a8845b881dbbdb63fa4ffea3b6be55124e0510876cea393df4
-generated: "2026-12-15T22:39:16.346517412+03:00"
+  version: 0.1.133
+digest: sha256:376b2d4c965a0a9bad84ca3fac2f1bcb8bfdd51458882aae5a4accecc69977e3
+generated: "2026-12-16T03:48:14.923304388+03:00"

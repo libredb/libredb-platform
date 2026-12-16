@@ -1,6 +1,6 @@
 # Upgrade from 1.3.1 to 1.4.0
 
-Release 1.4.0 moves LibreDB Studio from 1.1.0 to 2.2.0.
+Release 1.4.0 moves LibreDB Studio from 1.1.0 to 2.3.0.
 This page holds what that move needs besides the usual upgrade, which the [Docker runbook](../../installer/docs/runbooks/upgrade.md) and the [Kubernetes guide](install-kubernetes.md#upgrade) describe.
 Read it before the maintenance window, and follow it in order.
 
@@ -94,7 +94,7 @@ Run every command as root on the install host.
    cp "${LIBREDB_CONFIG:?}" /etc/libredb/platform.license "${BACKUP:?}/"
    ```
 
-3. Follow the [upgrade runbook](../../installer/docs/runbooks/upgrade.md) from its step 2; its `apply` starts Studio 2.2.0.
+3. Follow the [upgrade runbook](../../installer/docs/runbooks/upgrade.md) from its step 2; its `apply` starts Studio 2.3.0.
 
 ## 3. Upgrade on Kubernetes
 

@@ -2,8 +2,8 @@
 
 This page explains, with diagrams, how LibreDB Platform governs LibreDB Studio in an on-prem install.
 It is a reading aid.
-The contract itself is [Studio's `docs/GOVERNANCE.md`](https://github.com/libredb/libredb-studio/blob/2.2.0/docs/GOVERNANCE.md).
-Every diagram and table follows the code of Platform in this repository and of [Studio 2.2.0](https://github.com/libredb/libredb-studio/releases/tag/2.2.0).
+The contract itself is [Studio's `docs/GOVERNANCE.md`](https://github.com/libredb/libredb-studio/blob/2.3.0/docs/GOVERNANCE.md).
+Every diagram and table follows the code of Platform in this repository and of [Studio 2.3.0](https://github.com/libredb/libredb-studio/releases/tag/2.3.0).
 Terms such as snapshot, envelope, seal canary, governance mode and `seed:<id>` are defined in the [glossary](#14-glossary) at the end.
 
 Five ideas carry the whole design:
@@ -335,7 +335,7 @@ sequenceDiagram
 | 1 | Platform | the license is invalid or has expired, or more user seats are in use than it allows (see the [License section](deploy/platform-runtime.md#license) of the runtime guide), or the admin has not confirmed that the read credential can only read |
 | 9, 12 | Platform | the session cannot read the Keycloak directory |
 | 12 | Platform | write is asked but the connection has no write credential, Keycloak has no user with that id, the user is disabled, the end date is not in the future, or the grant would give a user who holds no user seat access to an active connection while the license is invalid or has expired or every user seat is in use |
-| 7, 8 | Studio | the row breaks a contract rule of `docs/GOVERNANCE.md`, for example a malformed or repeated id, an engine no provider package of this Studio serves, an engine that opens a local file, or one outside `GOVERNANCE_ALLOWED_ENGINES` (no engine when it is unset, so the installer and the chart set it to the governable engines of the pinned Studio's engine catalog, the engines Platform offers), a definition key outside its engine's catalog entry or holding a credential, a host that is no host name and no IP address, such as `db.123`, or a read envelope that does not open: the row is skipped with a code. A write envelope that does not open leaves read access only |
+| 7, 8 | Studio | the row breaks a contract rule of `docs/GOVERNANCE.md`, for example a malformed or repeated id, an engine no provider package of this Studio serves, an engine that opens a local file, or one outside `GOVERNANCE_ALLOWED_ENGINES` (Studio does not start while it is unset, so the installer and the chart set it to the governable engines of the pinned Studio's engine catalog, the engines Platform offers), a definition key outside its engine's catalog entry or holding a credential, no host where the engine's form shows it, a host that is no host name and no IP address, such as `db.123`, or a read envelope that does not open: the row is skipped with a code. A write envelope that does not open leaves read access only |
 | list | Studio | the snapshot cannot be served: `503 GOVERNANCE_UNAVAILABLE`, never an empty list |
 
 Studio never uses a Google identity of its own for a governed connection: in governance mode it refuses to start when `BIGQUERY_SERVER_CREDENTIALS` or `FIRESTORE_SERVER_CREDENTIALS` is `true`, so a BigQuery or Firestore connection needs its credential in Platform.

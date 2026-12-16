@@ -40,7 +40,7 @@ describe("renderStudioEnv", () => {
     );
   });
 
-  test("names the engines Studio admits, because Studio 2.x admits none while GOVERNANCE_ALLOWED_ENGINES is unset", () => {
+  test("names the engines Studio admits, because Studio refuses to start while GOVERNANCE_ALLOWED_ENGINES is unset", () => {
     expect(renderStudioEnv(desiredFixture(), inputs).GOVERNANCE_ALLOWED_ENGINES).toBe(ALLOWED_ENGINES);
   });
 
