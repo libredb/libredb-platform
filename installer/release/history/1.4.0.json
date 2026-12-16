@@ -1,0 +1,53 @@
+{
+  "version": "1.4.0",
+  "images": {
+    "platform": {
+      "repository": "ghcr.io/libredb/libredb-platform",
+      "version": "1.4.0",
+      "digest": "sha256:42d766999203778abccfc205035f045f8fa373f27fec7b0b934c8976f725274a"
+    },
+    "studio": {
+      "repository": "ghcr.io/libredb/libredb-studio",
+      "version": "2.3.0",
+      "digest": "sha256:e589ab414459339d003a4a12df021d7a3de4cd38be2de49df897316190f4eacf"
+    },
+    "keycloak": {
+      "repository": "quay.io/keycloak/keycloak",
+      "version": "26.8.1",
+      "digest": "sha256:79c623a22abacf3fe6c00a5fb30f5b7843d717b234033b80995891c06116d244"
+    },
+    "postgres": {
+      "repository": "docker.io/library/postgres",
+      "version": "18.6",
+      "digest": "sha256:74935e72241653ca55e0414067e6d8763aceb8a810eb51b452253ec3dcfc4336"
+    },
+    "edge": {
+      "repository": "docker.io/library/caddy",
+      "version": "2.11.7",
+      "digest": "sha256:685ae3d7c34d9b5f8caeddc5d14051db7bbd88ff1f5a2fa0c16bd8ca328fb7af"
+    }
+  },
+  "studioChart": {
+    "name": "libredb-studio",
+    "version": "0.1.133",
+    "repository": "https://libredb.org/libredb-studio/",
+    "sha256": "6100467a5cef8828bd143221d40ad91b1a7c21f37a2b02358e6f01845daa87f0"
+  },
+  "minimums": {
+    "dockerEngine": "28.0.0",
+    "compose": "2.24.0",
+    "kubernetes": "1.28.0"
+  },
+  "studio": {
+    "logoutHintVerified": true,
+    "reportedVersion": "2.3.0"
+  },
+  "contracts": {
+    "platformPublishes": [
+      1
+    ],
+    "studioSupports": [
+      1
+    ]
+  }
+}

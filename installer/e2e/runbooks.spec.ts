@@ -235,12 +235,12 @@ async function userStillQueries(): Promise<void> {
 async function reenterCredentials(read: Credential, write: Credential): Promise<void> {
   await platform.goto(`/connections/${connection.id}`);
   const readGroup = platform.getByRole("group", { name: "Read credential" });
-  await readGroup.getByLabel("User", { exact: true }).fill(read.user);
+  await readGroup.getByLabel("Username", { exact: true }).fill(read.user);
   await readGroup.getByLabel("Password", { exact: true }).fill(read.password);
   await platform.getByLabel(/I confirm that the read credential can only read/).check();
   await platform.getByLabel("Write credential", { exact: true }).selectOption("set");
   const writeGroup = platform.getByRole("group", { name: "New write credential" });
-  await writeGroup.getByLabel("User", { exact: true }).fill(write.user);
+  await writeGroup.getByLabel("Username", { exact: true }).fill(write.user);
   await writeGroup.getByLabel("Password", { exact: true }).fill(write.password);
   await platform.getByRole("button", { name: "Save changes" }).click();
 }

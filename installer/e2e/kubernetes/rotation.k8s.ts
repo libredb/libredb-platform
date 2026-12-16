@@ -224,12 +224,12 @@ test("seal key rotation: issue, switch, a refused early retirement, re-entry, re
   await platform.goto(`/connections/${connection.id}`);
   await expect(platform.getByRole("alert").filter({ hasText: "sealed to an earlier Studio key" })).toContainText(oldKid);
   const readGroup = platform.getByRole("group", { name: "Read credential" });
-  await readGroup.getByLabel("User", { exact: true }).fill(target.read.user);
+  await readGroup.getByLabel("Username", { exact: true }).fill(target.read.user);
   await readGroup.getByLabel("Password", { exact: true }).fill(target.read.password);
   await platform.getByLabel(/I confirm that the read credential can only read/).check();
   await platform.getByLabel("Write credential", { exact: true }).selectOption("set");
   const writeGroup = platform.getByRole("group", { name: "New write credential" });
-  await writeGroup.getByLabel("User", { exact: true }).fill((target.write as Credential).user);
+  await writeGroup.getByLabel("Username", { exact: true }).fill((target.write as Credential).user);
   await writeGroup.getByLabel("Password", { exact: true }).fill((target.write as Credential).password);
   await platform.getByRole("button", { name: "Save changes" }).click();
   await expect.poll(() => envelopeKids(), { timeout: 30_000, intervals: [500] }).toEqual({ read: newKid, write: newKid });

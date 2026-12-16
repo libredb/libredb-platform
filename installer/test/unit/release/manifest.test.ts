@@ -78,7 +78,7 @@ describe("release manifest", () => {
     const manifest = parseReleaseManifest(raw);
     expect(manifest.images.platform.repository).toBe("ghcr.io/libredb/libredb-platform");
     expect(manifest.version).toBe("1.4.0");
-    expect(manifest.images.platform.version).toBe("1.3.0");
+    expect(manifest.images.platform.version).toBe("1.4.0");
     expect(manifest.images.studio.version).toBe("2.3.0");
     expect(manifest.studioChart.version).toBe("0.1.133");
     expect(manifest.studio.reportedVersion).toBe("2.3.0");
